@@ -1,29 +1,447 @@
 diff --git a/build.xml b/build.xml
-index b97f49ac19f4..bdd0f8ee7d01 100644
+index f469be7..605900a 100644
 --- a/build.xml
 +++ b/build.xml
-@@ -63,6 +63,7 @@
+@@ -21,6 +21,7 @@
+     <property name="protobuf.jar" value="${basedir}/dependencies/protobuf-2.6.1.jar"/>
+     <property name="javax.inject.jar" value="${basedir}/lib/javax.inject.jar"/>
+     <property name="gradle.logging.level" value=""/>
++    <property name="gradle.executable" value="gradle"/>
+ 
+     <property environment="env"/>
+     <property name="tools.jar" value="${env.JDK_18}/lib/tools.jar"/>
+@@ -61,15 +62,16 @@
+         <pathelement location="${tools.jar}"/>
+ 
          <fileset dir="${basedir}/lib" includes="**/*.jar"/>
-         <fileset dir="${dependencies}" includes="jline3.jar"/>
+-        <fileset dir="${dependencies}" includes="jline3.jar"/>
++        <fileset dir="${dependencies}/jline3" includes="*.jar"/>
          <fileset dir="${dependencies}" includes="jansi.jar"/>
+-        <fileset dir="${dependencies}" includes="javaslang-2.0.6.jar"/>
 +        <fileset dir="${dependencies}" includes="jansi-native.jar"/>
-         <fileset dir="${dependencies}" includes="javaslang-2.0.6.jar"/>
++        <fileset dir="${dependencies}" includes="hawtjni-runtime.jar"/>
          <fileset dir="${dependencies}" includes="json-org.jar"/>
-         <fileset dir="${dependencies}" includes="kotlinx-coroutines-core.jar"/>
-@@ -403,6 +404,7 @@
+-        <fileset dir="${dependencies}" includes="kotlinx-coroutines-core.jar"/>
+         <fileset dir="${basedir}/ideaSDK/jps" includes="jps-model.jar"/>
+     </path>
+ 
+-    <typedef resource="org/jetbrains/kotlin/ant/antlib.xml" classpath="${bootstrap.compiler.home}/lib/kotlin-ant.jar"/>
++    <taskdef name="kotlinc" classname="org.jetbrains.kotlin.ant.Kotlin2JvmTask" classpath="${bootstrap.compiler.home}/lib/kotlin-ant.jar"/>
++    <typedef name="withKotlin" classname="org.jetbrains.kotlin.ant.KotlinCompilerAdapter" classpath="${bootstrap.compiler.home}/lib/kotlin-ant.jar"/>
+ 
+     <path id="javac2.classpath">
+         <pathelement location="${idea.sdk}/lib/javac2.jar"/>
+@@ -83,6 +84,7 @@
+         <include name="core/descriptors/src"/>
+         <include name="core/deserialization/src"/>
+         <include name="core/util.runtime/src"/>
++        <include name="core/script.runtime/src"/>
+         <include name="compiler/backend/src"/>
+         <include name="compiler/backend-common/src"/>
+         <include name="compiler/ir/backend.common/src"/>
+@@ -385,28 +387,28 @@
+                 </fileset>
+ 
+                 <zipgroupfileset dir="${basedir}/lib" includes="*.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/annotations.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/asm-all.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/guava-21.0.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/intellij-annotations.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/asm-6.0.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/guava-20.0.jar"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/intellij-core.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/jdom.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
++                <zipfileset src="${basedir}/ideaSDK/core/jdom-1.1.3.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/jna.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/log4j.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
++                <zipfileset src="${basedir}/ideaSDK/core/java-log4j-1.2-api.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/picocontainer.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/snappy-in-java-0.5.1.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/snappy-0.4.jar"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/streamex-0.6.2.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/trove4j.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/xpp3-1.1.4-min.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/xstream-1.4.8.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/jetbrains-trove4j.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/xpp3-1.1.4.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/xstream.jar"/>
+                 <zipfileset src="${idea.sdk}/lib/jna-platform.jar"/>
+                 <zipfileset src="${idea.sdk}/lib/oromatcher.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
                  <zipfileset src="${idea.sdk}/jps/jps-model.jar" excludes="META-INF/services/**"/>
-                 <zipfileset src="${dependencies}/jline3.jar"/>
+-                <zipfileset src="${dependencies}/jline3.jar"/>
++                <zipgroupfileset dir="${dependencies}/jline3" includes="*.jar"/>
                  <zipfileset src="${dependencies}/jansi.jar"/>
+-                <zipfileset src="${dependencies}/javaslang-2.0.6.jar"/>
 +                <zipfileset src="${dependencies}/jansi-native.jar"/>
-                 <zipfileset src="${dependencies}/javaslang-2.0.6.jar"/>
++                <zipfileset src="${dependencies}/hawtjni-runtime.jar"/>
                  <zipfileset src="${dependencies}/json-org.jar"/>
                  <zipfileset src="${protobuf.jar}"/>
-@@ -961,7 +963,7 @@
+-                <zipfileset src="${dependencies}/kotlinx-coroutines-core.jar"/>
+ 
+                 <manifest>
+                     <attribute name="Built-By" value="${manifest.impl.vendor}"/>
+@@ -437,7 +438,7 @@
+ 
+     <target name="compiler-fork">
+         <local name="jvmargs" />
+-        <condition property="jvmargs" value="${compiler.ant.fork.jvmargs}" else="">
++        <condition property="jvmargs" value="${compiler.ant.fork.jvmargs}" else="-Xmx1536m">
+             <isset property="compiler.ant.fork.jvmargs" />
+         </condition>
+ 
+@@ -452,6 +453,9 @@
+             </classpath>
+             <arg line="-Dbootstrap.or.local.build=${bootstrap.or.local.build}" />
+             <arg line="-Dbuild.number=${build.number}" />
++            <arg line="-Dbootstrap.compiler.home=${bootstrap.compiler.home}" />
++            <arg line="-Dkotlin-home=${kotlin-home}" />
++            <arg line="-Dshrink=${shrink}" />
+             <arg line="-f" />
+             <arg line="build.xml" />
+             <arg line="compiler" />
+@@ -462,9 +466,11 @@
+         <cleandir dir="${output}/classes/compiler"/>
+ 
+         <javac2 destdir="${output}/classes/compiler" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
++                instrumentNotNull="false"
+                 source="${java.target}" target="${java.target}">
+             <withKotlin modulename="kotlin-compiler">
+                 <compilerarg value="-version"/>
++                <compilerarg value="-Xallow-kotlin-package"/>
+             </withKotlin>
+             <skip pattern="kotlin/Metadata"/>
+             <src refid="compilerSources.path"/>
+@@ -551,6 +557,7 @@
+         <cleandir dir="${output}/classes/kotlin-build-common-test"/>
+ 
+         <javac2 destdir="${output}/classes/kotlin-build-common-test" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
++                instrumentNotNull="false"
+                 source="${java.target}" target="${java.target}">
+             <withKotlin modulename="kotlin-build-common"/>
+             <skip pattern="kotlin/Metadata"/>
+@@ -802,6 +809,7 @@
+     <target name="ant-tools">
+         <cleandir dir="${output}/classes/ant"/>
+         <javac2 destdir="${output}/classes/ant" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
++                instrumentNotNull="false"
+                 source="${java.target}" target="${java.target}">
+             <withKotlin modulename="kotlin-ant-tools">
+                 <compilerarg value="-version"/>
+@@ -925,21 +933,24 @@
+                 <equals arg1="${build.number}" arg2="snapshot" />
+             </condition>
+ 
+-            <java classname="org.gradle.wrapper.GradleWrapperMain"
+-                  fork="true"
++            <exec executable="${gradle.executable}"
+                   dir="${basedir}/libraries"
+                   failonerror="true"
+-                  timeout="4000000"
+-                  maxmemory="400m"
+-                  taskname="gradle">
+-                <classpath>
+-                    <pathelement location="${basedir}/libraries/gradle/wrapper/gradle-wrapper.jar"/>
+-                </classpath>
++                  timeout="4000000">
++                <env key="JAVA_HOME" value="${env.GRADLE_JAVA_HOME}" />
++                <env key="PATH" value="${env.GRADLE_JAVA_HOME}/bin:${env.PATH}" />
++                <env key="CLASSPATH" value="" />
++                <env key="HOME" value="${basedir}/build" />
++                <env key="GRADLE_USER_HOME" value="${basedir}/build/gradle-user-home" />
++                <env key="GRADLE_OPTS" value="-Dorg.gradle.native.dir=${basedir}/build/gradle-native -Duser.home=${basedir}/build --add-modules java.xml.bind" />
++                <env key="KOTLIN_COMPILER_JAVA_HOME" value="${env.JDK_18}" />
++                <env key="KOTLIN_BOOTSTRAP_MAVEN_REPO" value="${env.KOTLIN_BOOTSTRAP_MAVEN_REPO}" />
++                <env key="KOTLIN_MAVEN_WAGON_CONNECTOR_JAR" value="${env.KOTLIN_MAVEN_WAGON_CONNECTOR_JAR}" />
+                 <arg line="@{tasks}" />
+-                <arg line="--no-daemon -Dkotlin.daemon.jvm.options=-Xmx700m -Dkotlin.daemon.verbose=true" />
++                <arg line="--no-daemon -Dkotlin.compiler.execution.strategy=out-of-process -Dkotlin.compiler.java.home=${env.JDK_18} -Dkotlin.daemon.jvm.options=-Xmx700m -Dkotlin.daemon.verbose=true" />
+                 <arg line="${deployVersion}" />
+                 <arg line="${gradle.logging.level}" />
+-            </java>
++            </exec>
+         </sequential>
+     </macrodef>
+ 
+@@ -959,6 +959,10 @@
+     <target name="gradle-runtime">
+         <run-gradle-build tasks="clean dist publish" />
+ 
++        <copy todir="${kotlin-home}/lib" overwrite="true">
++            <fileset dir="${output}/kotlinc/lib" />
++        </copy>
++
+         <!-- legacy artifact, required for migration on teamcity -->
+         <jar destfile="${output}/kotlin-reflect-sources-for-maven.jar" />
+     </target>
+@@ -974,7 +978,7 @@
              depends="gradle-runtime,mock-runtime-for-test"/>
-
+ 
      <target name="other-artifacts"
 -            depends="android-extensions-compiler,allopen-compiler-plugin,noarg-compiler-plugin,sam-with-receiver-compiler-plugin,source-sections-compiler-plugin,annotation-processing,daemon-client,compiler-client-embeddable,kotlin-build-common-test" />
-+            depends="annotation-processing,compiler-client-embeddable,kotlin-build-common-test" />
-
++            depends="sam-with-receiver-compiler-plugin,annotation-processing,daemon-client,compiler-client-embeddable,kotlin-build-common-test" />
+ 
      <target name="dist"
              depends="clean,init,prepare-dist,preloader,runner,serialize-builtins,compiler-fork,compiler-sources,ant-tools,runtime,other-artifacts"
+diff --git a/libraries/build.gradle b/libraries/build.gradle
+--- a/libraries/build.gradle
++++ b/libraries/build.gradle
+@@ -3,7 +3,7 @@ buildscript {
+     apply from: 'versions.gradle'
+ 
+     repositories {
+-        mavenCentral()
++        maven { url System.getenv('KOTLIN_BOOTSTRAP_MAVEN_REPO') }
+     }
+     dependencies {
+         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:${kotlin_gradle_plugin_version}"
+@@ -20,7 +20,7 @@ apply from: 'commonConfiguration.gradle'
+ subprojects {
+ 
+     repositories {
+-        mavenCentral()
++        maven { url System.getenv('KOTLIN_BOOTSTRAP_MAVEN_REPO') }
+     }
+ 
+     configurations {
+diff --git a/libraries/commonConfiguration.gradle b/libraries/commonConfiguration.gradle
+--- a/libraries/commonConfiguration.gradle
++++ b/libraries/commonConfiguration.gradle
+@@ -115,6 +115,11 @@ ext.configurePublishing = { Project project ->
+ 
+             repositories {
+                 mavenDeployer {
++                    def wagonConnectorJar = System.getenv('KOTLIN_MAVEN_WAGON_CONNECTOR_JAR')
++                    if (wagonConnectorJar != null) {
++                        addProtocolProviderJars([file(wagonConnectorJar)])
++                    }
++
+                     beforeDeployment { MavenDeployment deployment ->
+                         if (signing.required)
+                             signing.signPom(deployment)
+@@ -143,7 +148,7 @@ subprojects {
+                         developers {
+                             developer {
+                                 name 'Kotlin Team'
+-                                organization = 'JetBrains'
++                                organization 'JetBrains'
+                                 organizationUrl 'https://www.jetbrains.com'
+                             }
+                         }
+@@ -169,11 +174,15 @@ ext.createScriptTask = { Project project, def name, Closure<JavaExec> configureC
+     JavaExec task = project.tasks.create(name, JavaExec)
+     return project.configure(task) {
+-        classpath = project.configurations.scriptCompile
++        def bootstrapMavenRepo = System.getenv('KOTLIN_BOOTSTRAP_MAVEN_REPO')
++        classpath = project.configurations.scriptCompile + project.files(
++                "$bootstrapMavenRepo/org/jetbrains/kotlin/kotlin-reflect/$kotlin_gradle_plugin_version/" +
++                "kotlin-reflect-${kotlin_gradle_plugin_version}.jar")
+         main = "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+         args = [
+                 "-script",
+                 "-version",
+                 "-no-stdlib",
++                "-jdk-home", JDK_18,
+                 "-cp", project.configurations.scriptRuntime.asPath]
+ 
+         if (configureClosure != null) {
+diff --git a/libraries/tools/kotlin-reflect/build.gradle b/libraries/tools/kotlin-reflect/build.gradle
+--- a/libraries/tools/kotlin-reflect/build.gradle
++++ b/libraries/tools/kotlin-reflect/build.gradle
+@@ -4,10 +4,11 @@ description = 'Kotlin Full Reflection Library'
+ 
+ buildscript {
+     repositories {
+-        jcenter()
++        maven { url System.getenv('KOTLIN_BOOTSTRAP_MAVEN_REPO') }
+     }
+     dependencies {
+         classpath 'net.sf.proguard:proguard-gradle:5.2.1'
+         classpath 'com.github.jengelman.gradle.plugins:shadow:1.2.4'
++        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:${kotlin_gradle_plugin_version}"
+     }
+ }
+diff --git a/libraries/tools/protobuf-lite/build.gradle b/libraries/tools/protobuf-lite/build.gradle
+--- a/libraries/tools/protobuf-lite/build.gradle
++++ b/libraries/tools/protobuf-lite/build.gradle
+@@ -2,7 +2,7 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+ 
+ buildscript {
+     repositories {
+-        jcenter()
++        maven { url System.getenv('KOTLIN_BOOTSTRAP_MAVEN_REPO') }
+     }
+ 
+     dependencies {
+diff --git a/libraries/stdlib/js/build.gradle b/libraries/stdlib/js/build.gradle
+--- a/libraries/stdlib/js/build.gradle
++++ b/libraries/stdlib/js/build.gradle
+@@ -1,6 +1,13 @@
+-plugins {
+-    id 'com.craigburke.karma' version '1.4.4'
++buildscript {
++    repositories {
++        maven { url System.getenv('KOTLIN_BOOTSTRAP_MAVEN_REPO') }
++    }
++    dependencies {
++        classpath 'com.craigburke.gradle:karma:1.4.4'
++    }
+ }
++
++apply plugin: 'com.craigburke.karma'
+ 
+ description = 'Kotlin Standard Library for JS'
+ 
+diff --git a/libraries/kotlin.test/js/it/build.gradle b/libraries/kotlin.test/js/it/build.gradle
+--- a/libraries/kotlin.test/js/it/build.gradle
++++ b/libraries/kotlin.test/js/it/build.gradle
+@@ -1,6 +1,13 @@
+-plugins {
+-    id "com.moowork.node" version "1.2.0"
++buildscript {
++    repositories {
++        maven { url System.getenv('KOTLIN_BOOTSTRAP_MAVEN_REPO') }
++    }
++    dependencies {
++        classpath 'com.moowork.gradle:gradle-node-plugin:1.2.0'
++    }
+ }
++
++apply plugin: 'com.moowork.node'
+ 
+ description = 'Kotlin-test integration tests for JS'
+ 
+diff --git a/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt b/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt
+index 7c6ed94..8008e39 100644
+--- a/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt
++++ b/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt
+@@ -27,7 +27,7 @@ enum class JvmTarget(override val description: String) : TargetPlatformVersion {
+         when (this) {
+             JVM_1_6 -> Opcodes.V1_6
+             JVM_1_8 ->
+-                if (java.lang.Boolean.valueOf(System.getProperty("kotlin.test.substitute.bytecode.1.8.to.1.9"))) Opcodes.V1_9 else Opcodes.V1_8
++                if (java.lang.Boolean.valueOf(System.getProperty("kotlin.test.substitute.bytecode.1.8.to.1.9"))) Opcodes.V1_8 + 1 else Opcodes.V1_8
+         }
+     }
+ 
+@@ -42,7 +42,7 @@ enum class JvmTarget(override val description: String) : TargetPlatformVersion {
+             val platformDescription = values().find { it.bytecodeVersion == bytecodeVersion }?.description ?:
+                    when (bytecodeVersion) {
+                        Opcodes.V1_7 -> "1.7"
+-                       Opcodes.V1_9 -> "1.9"
++                       Opcodes.V1_8 + 1 -> "1.9"
+                        else -> null
+                    }
+ 
+diff --git a/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt b/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt
+index 05b353c..f6c8c25 100644
+--- a/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt
++++ b/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt
+@@ -16,7 +16,6 @@
+ 
+ package org.jetbrains.kotlin.script
+ 
+-import kotlinx.coroutines.experimental.runBlocking
+ import kotlin.script.experimental.dependencies.DependenciesResolver
+ import kotlin.script.dependencies.Environment
+ import kotlin.script.dependencies.ScriptContents
+@@ -30,7 +29,7 @@ class AsyncDependencyResolverWrapper(
+     override fun resolve(
+             scriptContents: ScriptContents, environment: Environment
+     ): DependenciesResolver.ResolveResult
+-            = runBlocking { delegate.resolveAsync(scriptContents, environment) }
++            = throw NotImplementedError()
+ 
+ 
+     suspend override fun resolveAsync(
+diff --git a/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt b/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt
+index b894cf2..c51e3a3 100644
+--- a/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt
++++ b/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt
+@@ -16,11 +16,63 @@
+ 
+ package org.jetbrains.kotlin.cfg
+ 
+-import javaslang.Tuple2
+ import org.jetbrains.kotlin.descriptors.VariableDescriptor
+ 
+-typealias ImmutableMap<K, V> = javaslang.collection.Map<K, V>
+-typealias ImmutableHashMap<K, V> = javaslang.collection.HashMap<K, V>
++interface ImmutableMap<K, V> {
++    operator fun get(key: K): V?
++    fun put(key: K, value: V): ImmutableMap<K, V>
++    fun removeAll(keys: Iterable<K>): ImmutableMap<K, V>
++    fun keySet(): Set<K>
++    operator fun iterator(): ImmutableMapIterator<K, V>
++}
++
++class ImmutableMapIterator<K, V> internal constructor(private val delegate: Iterator<Pair<K, V>>) {
++    operator fun hasNext(): Boolean = delegate.hasNext()
++    operator fun next(): Pair<K, V> = delegate.next()
++    operator fun iterator(): ImmutableMapIterator<K, V> = this
++
++    fun <R> fold(initial: R, operation: (R, Pair<K, V>) -> R): R {
++        var result = initial
++        while (hasNext()) {
++            result = operation(result, next())
++        }
++        return result
++    }
++}
++
++private class PersistentHashMap<K, V> private constructor(private val entries: kotlin.collections.Map<K, V>) : ImmutableMap<K, V> {
++    override operator fun get(key: K): V? = entries[key]
++
++    override fun put(key: K, value: V): ImmutableMap<K, V> {
++        val copy = java.util.LinkedHashMap(entries)
++        copy.put(key, value)
++        return PersistentHashMap(copy)
++    }
++
++    override fun removeAll(keys: Iterable<K>): ImmutableMap<K, V> {
++        val copy = java.util.LinkedHashMap(entries)
++        for (key in keys) {
++            copy.remove(key)
++        }
++        return PersistentHashMap(copy)
++    }
++
++    override fun keySet(): Set<K> = entries.keys
++
++    override operator fun iterator(): ImmutableMapIterator<K, V> = ImmutableMapIterator(entries.map { it.key to it.value }.iterator())
++
++    override fun equals(other: Any?): Boolean = entries == (other as? PersistentHashMap<*, *>)?.entries
++    override fun hashCode(): Int = entries.hashCode()
++    override fun toString(): String = entries.toString()
++
++    companion object {
++        fun <K, V> empty(): ImmutableMap<K, V> = PersistentHashMap(emptyMap())
++    }
++}
++
++object ImmutableHashMap {
++    fun <K, V> empty(): ImmutableMap<K, V> = PersistentHashMap.empty()
++}
+ 
+ abstract class ControlFlowInfo<S : ControlFlowInfo<S, D>, D>
+ internal constructor(
+@@ -28,7 +80,7 @@ internal constructor(
+ ) : ImmutableMap<VariableDescriptor, D> by map {
+     abstract protected fun copy(newMap: ImmutableMap<VariableDescriptor, D>): S
+ 
+-    override fun put(key: VariableDescriptor, value: D): S = put(key, value, this[key].getOrElse(null as D?))
++    override fun put(key: VariableDescriptor, value: D): S = put(key, value, this[key])
+ 
+     /**
+      * This overload exists just for sake of optimizations: in some cases we've just retrieved the old value,
+@@ -50,10 +102,7 @@ internal constructor(
+     override fun toString() = map.toString()
+ }
+ 
+-operator fun <T> Tuple2<T, *>.component1(): T = _1()
+-operator fun <T> Tuple2<*, T>.component2(): T = _2()
+-
+-fun <K, V> ImmutableMap<K, V>.getOrNull(k: K): V? = this[k].getOrElse(null as V?)
++fun <K, V> ImmutableMap<K, V>.getOrNull(k: K): V? = this[k]
+ 
+ class InitControlFlowInfo(map: ImmutableMap<VariableDescriptor, VariableControlFlowState> = ImmutableHashMap.empty()) :
+         ControlFlowInfo<InitControlFlowInfo, VariableControlFlowState>(map) {

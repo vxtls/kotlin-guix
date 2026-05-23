@@ -14,22 +14,30 @@
 ;;;   limitations under the License.
 
 (define-module (kotlin)
+  #:declarative? #f
   #:use-module (guix)
   #:use-module ((guix licenses)
                 #:prefix license:)
   #:use-module (gnu packages)
   #:use-module (guix build-system ant)
   #:use-module (guix build-system maven)
+  #:use-module (guix build-system trivial)
   #:use-module (guix git-download)
   #:use-module (gnu packages compression)
   #:use-module (gnu packages java-compression)
   #:use-module (gnu packages java-xml)
   #:use-module (gnu packages java)
+  #:use-module (gnu packages groovy)
   #:use-module (gnu packages maven)
   #:use-module (gnu packages maven-parent-pom)
   #:use-module (gnu packages node)
   #:use-module (gnu packages protobuf))
 
+(save-module-excursion
+  (lambda ()
+    (load "vendor/gradle-guix/gradle.scm")))
+(define gradle-package
+  (@@ (gradle) gradle-bootstrap-with-gradle))
 
 ;; TODO: should intellij packages be merged, or their patches be splitted?
 ;; TODO: ensure (find-files "*.jar") finds only a single file
@@ -189,6 +197,38 @@
             (kotlin-make-flags version inherited-package))
            ((#:phases phases)
             (set-phases phases)))))))
+
+(define (remove-phase-operation phase phases)
+  (letrec ((quoted-phase?
+            (lambda (expression)
+              (equal? expression `(quote ,phase))))
+           (phase-operation?
+            (lambda (expression)
+              (and (pair? expression)
+                   (case (car expression)
+                     ((add-before add-after)
+                      (and (pair? (cddr expression))
+                           (quoted-phase? (caddr expression))))
+                     ((replace delete)
+                      (and (pair? (cdr expression))
+                           (quoted-phase? (cadr expression))))
+                     (else #f)))))
+           (walk
+            (lambda (expression)
+              (cond
+               ((phase-operation? expression) '())
+               ((pair? expression)
+                (let loop ((rest expression)
+                           (result '()))
+                  (cond
+                   ((null? rest) (reverse result))
+                   ((phase-operation? (car rest))
+                    (loop (cdr rest) result))
+                   (else
+                    (loop (cdr rest)
+                          (cons (walk (car rest)) result))))))
+               (else expression)))))
+    (walk phases)))
 
 (define ant-contrib
   (package
@@ -500,6 +540,90 @@ available.")
       yet extensible format.  Google uses Protocol Buffers for almost all of its
       internal RPC protocols and file formats.  This package contains Java API.")
     (license license:bsd-3)))
+
+(define java-protobuf-api-2.6.1
+  (package
+    (inherit java-protobuf-api-2.5)
+    (version "2.6.1")
+    (source
+      (origin
+        (method url-fetch)
+        (uri (string-append "https://github.com/protocolbuffers/protobuf/releases/"
+               "download/v"
+               version
+               "/protobuf-"
+               version
+               ".tar.bz2"))
+        (sha256
+          (base32 "040rcs9fpv4bslhiy43v7dcrzakz4vwwpyqg4jp8bn24sl95ci7f"))))
+    (native-inputs (modify-inputs (package-native-inputs java-protobuf-api-2.5)
+      (replace "protobuf" protobuf-2)))
+    (arguments
+     `(#:jdk ,icedtea-8
+       ,@(substitute-keyword-arguments (package-arguments java-protobuf-api-2.5)
+         ((#:make-flags make-flags)
+          `(list "-Dant.build.javac.source=1.6"
+                 "-Dant.build.javac.target=1.6"))
+        ((#:phases phases)
+          `(modify-phases ,phases
+             (replace 'generate-test-sources
+               (lambda* (#:key inputs #:allow-other-keys)
+                 ;; TODO: generate this from java/pom.xml
+                 (invoke (string-append (assoc-ref inputs "protobuf")
+                           "/bin/protoc")
+                   "--java_out=java/src/test/java"
+                   "--proto_path=src"
+                   "--proto_path=java/src/test/java"
+                   "src/google/protobuf/unittest.proto"
+                   "src/google/protobuf/unittest_import.proto"
+                   "src/google/protobuf/unittest_import_public.proto"
+                   "src/google/protobuf/unittest_mset.proto"
+                   "java/src/test/java/com/google/protobuf/lazy_fields_lite.proto"
+                   "java/src/test/java/com/google/protobuf/lite_equals_and_hash.proto"
+                   "java/src/test/java/com/google/protobuf/multiple_files_test.proto"
+                   "java/src/test/java/com/google/protobuf/nested_builders_test.proto"
+                   "java/src/test/java/com/google/protobuf/nested_extension.proto"
+                   "java/src/test/java/com/google/protobuf/nested_extension_lite.proto"
+                   "java/src/test/java/com/google/protobuf/non_nested_extension.proto"
+                   "java/src/test/java/com/google/protobuf/non_nested_extension_lite.proto"
+                   "java/src/test/java/com/google/protobuf/outer_class_name_test.proto"
+                   "java/src/test/java/com/google/protobuf/outer_class_name_test2.proto"
+                   "java/src/test/java/com/google/protobuf/outer_class_name_test3.proto"
+                   "java/src/test/java/com/google/protobuf/test_bad_identifiers.proto"
+                   "java/src/test/java/com/google/protobuf/test_check_utf8.proto"
+                   "java/src/test/java/com/google/protobuf/test_check_utf8_size.proto"
+                   "java/src/test/java/com/google/protobuf/test_custom_options.proto"
+                   "src/google/protobuf/unittest_optimize_for.proto"
+                   "src/google/protobuf/unittest_custom_options.proto"
+                   "src/google/protobuf/unittest_lite.proto"
+                   "src/google/protobuf/unittest_import_lite.proto"
+                   "src/google/protobuf/unittest_import_public_lite.proto"
+                   "src/google/protobuf/unittest_lite_imports_nonlite.proto"
+                   "src/google/protobuf/unittest_enormous_descriptor.proto"
+                   "src/google/protobuf/unittest_no_generic_services.proto")))
+             (add-after 'build 'build-sources-jar
+               (lambda _
+                 (invoke "jar" "cf" "protobuf-sources.jar"
+                         "-C" "java/src/main/java" ".")))
+             (add-after 'build 'add-maven-metadata
+               (lambda _
+                 (let ((metadata-dir
+                         "build/classes/META-INF/maven/com.google.protobuf/protobuf-java"))
+                   (mkdir-p metadata-dir)
+                   (copy-file "java/pom.xml"
+                              (string-append metadata-dir "/pom.xml"))
+                   (call-with-output-file
+                       (string-append metadata-dir "/pom.properties")
+                     (lambda (port)
+                       (format port
+                               "groupId=com.google.protobuf~%artifactId=protobuf-java~%version=2.6.1~%")))
+                   (invoke "jar" "uf" "build/jar/protobuf.jar"
+                           "-C" "build/classes" "META-INF"))))
+             (add-after 'install 'install-sources-jar
+               (lambda* (#:key outputs #:allow-other-keys)
+                 (install-file "protobuf-sources.jar"
+                               (string-append (assoc-ref outputs "out")
+                                              "/share/java")))))))))))
 
 (define java-protobuf-api-2-kotlin
   (package
@@ -959,9 +1083,35 @@ available.")
   (package
     (name "intellij-compiler-javac2")
     (version "139")
-    (source (intellij-module-by-branch (list "java/compiler/javac2" "java/compiler/instrumentation-util")
-              version "04x2i75kqvxayykniwk2qgs6yh219hxyqjsakmj4brz0g7vjykgq"
-              '()))
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append
+             "https://github.com/JetBrains/intellij-community/archive/26e72feacf91bfb222bec00b3139ed05aa3084b5.tar.gz"))
+       (file-name (string-append "intellij-community-" version ".tar.gz"))
+       (sha256
+        (base32 "04x2i75kqvxayykniwk2qgs6yh219hxyqjsakmj4brz0g7vjykgq"))
+       (patches '("patches/sdk-139.patch"))
+       (modules '((guix build utils)))
+       (snippet `(begin
+                   (delete-file-recursively "build")
+                   (for-each (lambda (d)
+                               (copy-recursively d "module"))
+                             (list "java/compiler/javac2"
+                                   "java/compiler/instrumentation-util"))
+                   ;; Keep only the combined source (and ignore current/parent directory links)
+                   (use-modules (ice-9 ftw)
+                                (ice-9 regex))
+                   (for-each (lambda (f)
+                               (delete-file-recursively f))
+                             (filter (lambda (n)
+                                       (not (regexp-match? (string-match
+                                                            "^(\\.+|module)$" n))))
+                                     (scandir ".")))
+
+                   (for-each delete-file
+                             (find-files "module"
+                                         ".*\\.(a|class|exe|jar|so|zip)$"))))))
     (propagated-inputs
       (list java-jetbrains-asm-5))
     (build-system ant-build-system)
@@ -2502,7 +2652,12 @@ available.")
    '("patches/kotlin-0.6.786-sdk-139.patch"
      "patches/kotlin-0.6.1932-remove-ant-k2js.patch"
      "patches/kotlin-0.6.2451-fix-class-path.patch"
-     "patches/kotlin-0.6.2451-sdk-139.patch")))
+     "patches/kotlin-0.6.2451-sdk-139.patch")
+   #:set-phases (lambda (inherited-phases)
+                  `(modify-phases ,inherited-phases
+                     (replace 'add-noverify
+                       (lambda _
+                         (setenv "ANT_OPTS" "-noverify -Xmx1536m")))))))
 (define kotlin-0.7.333-bootstrap
   (package-by-inheriting-kotlin-package kotlin-0.6.2516-bootstrap "0.7.333"
    "12y7rxwy42j3g2lkjwl368glxaqa2iv4rjivbijp8jk70yknf4v6"
@@ -4131,4 +4286,1705 @@ available.")
                       (delete 'remove-js-compiler-cli)
                       (delete 'remove-targets)))))))))
 
-kotlin-1.1.2-5
+(define java-json-org-20160807
+  (package
+    (name "java-json-org")
+    (version "20160807")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://github.com/stleary/JSON-java/archive/"
+                           version ".tar.gz"))
+       (sha256
+        (base32 "1h362adxjgvk3sp7qn18r2w1il5a20ppd8zm9vn1x636p8mfbk83"))))
+    (build-system ant-build-system)
+    (arguments
+     `(#:jar-name "json-org.jar"
+       #:source-dir "."
+       #:tests? #f))
+    (home-page "https://github.com/stleary/JSON-java")
+    (synopsis "Reference implementation of a JSON package in Java")
+    (description "JSON-java is a reference implementation of a JSON package in Java.")
+    (license license:public-domain)))
+
+(define java-streamex-0.6.2
+  (package
+    (name "java-streamex")
+    (version "0.6.2")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://github.com/amaembo/streamex/archive/"
+                           "refs/tags/streamex-" version ".tar.gz"))
+       (sha256
+        (base32 "0014x41vk5zvrs06kqwm5cwbkbc55g7nlz8k7m1gb1i6bj1yjd4c"))))
+    (build-system ant-build-system)
+    (arguments
+     `(#:jar-name "streamex-0.6.2.jar"
+       #:source-dir "src/main/java"
+       #:make-flags (list "-Dant.build.javac.source=1.8"
+                          "-Dant.build.javac.target=1.8")
+       #:tests? #f))
+    (home-page "https://github.com/amaembo/streamex")
+    (synopsis "Enhancing Java streams")
+    (description "StreamEx provides enhancements for Java streams.")
+    (license license:asl2.0)))
+
+(define java-javaslang-match-2.0.6
+  (package
+    (name "java-javaslang-match")
+    (version "2.0.6")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://repo1.maven.org/maven2/io/"
+                           "javaslang/javaslang-match/" version
+                           "/javaslang-match-" version "-sources.jar"))
+       (sha256
+        (base32 "10c8njvs1l9ml1xvkxll8y9y2ld0b3gvqbdv7pn9yphr5i1qz806"))))
+    (build-system ant-build-system)
+    (arguments
+     `(#:jar-name "javaslang-match-2.0.6.jar"
+       #:source-dir "."
+       #:make-flags (list "-Dant.build.javac.source=1.8"
+                          "-Dant.build.javac.target=1.8")
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (add-after 'configure 'disable-annotation-processing
+           (lambda _
+             (substitute* "build.xml"
+               (("<javac includeantruntime=\"false\" srcdir=\"\\.\" destdir=\"\\$\\{classes.dir\\}\">" all)
+                (string-append all "<compilerarg value=\"-proc:none\"/>"))))))))
+    (home-page "http://www.javaslang.io")
+    (synopsis "Pattern matching support for Javaslang")
+    (description "Javaslang Match provides annotations and an annotation processor
+for Javaslang pattern matching.")
+    (license license:asl2.0)))
+
+(define java-javaslang-2.0.6
+  (package
+    (name "java-javaslang")
+    (version "2.0.6")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://repo1.maven.org/maven2/io/"
+                           "javaslang/javaslang/" version
+                           "/javaslang-" version "-sources.jar"))
+       (sha256
+        (base32 "0hr8p06vz4xbzw5lvilm507mmvrqhzi7lhgpchj2xc0h1lmhwgqn"))))
+    (build-system ant-build-system)
+    (arguments
+     `(#:jar-name "javaslang-2.0.6.jar"
+       #:source-dir "."
+       #:make-flags (list "-Dant.build.javac.source=1.8"
+                          "-Dant.build.javac.target=1.8")
+       #:tests? #f))
+    (native-inputs
+     (list java-javaslang-match-2.0.6))
+    (home-page "http://www.javaslang.io")
+    (synopsis "Functional library for Java 8")
+    (description "Javaslang is a functional library for Java 8.")
+    (license license:asl2.0)))
+
+(define java-sonatype-aether-connector-wagon-1.13
+  (package
+    (inherit java-sonatype-aether-api-1.13)
+    (name "java-sonatype-aether-connector-wagon")
+    (arguments
+     `(#:jar-name "aether-connector-wagon.jar"
+       #:source-dir "aether-connector-wagon/src/main/java"
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (add-before 'build 'fix-pom
+           (lambda _
+             (substitute* "aether-connector-wagon/pom.xml"
+               (("org.sonatype.sisu") "org.codehaus.plexus")
+               (("sisu-inject-plexus") "plexus-container-default"))))
+         (add-after 'build 'generate-metadata
+           (lambda _
+             (invoke "java" "-cp" (string-append (getenv "CLASSPATH")
+                                                 ":build/classes")
+                     "org.codehaus.plexus.metadata.PlexusMetadataGeneratorCli"
+                     "--source" "aether-connector-wagon/src/main/java"
+                     "--output" "build/classes/META-INF/plexus/components.xml"
+                     "--classes" "build/classes"
+                     "--descriptors" "build/classes/META-INF")))
+         (add-after 'generate-metadata 'rebuild
+           (lambda _
+             (invoke "ant" "jar")))
+         (replace 'install
+           (install-from-pom "aether-connector-wagon/pom.xml")))))
+    (propagated-inputs
+     (list java-sonatype-aether-api-1.13
+           java-sonatype-aether-spi-1.13
+           java-sonatype-aether-util-1.13
+           java-plexus-classworlds
+           java-plexus-component-annotations
+           java-plexus-container-default
+           java-plexus-utils
+           maven-wagon-provider-api))
+    (native-inputs
+     (list java-plexus-component-metadata))
+    (synopsis "Sonatype Aether Wagon connector")
+    (description
+     "This package contains the Sonatype Aether 1.13 Wagon connector used by
+Gradle's legacy Maven deployer.")))
+
+(define java-proguard-gradle-5-2-1
+  (package
+    (name "java-proguard-gradle")
+    (version "5.2.1")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://github.com/Guardsquare/proguard/archive/"
+                           "refs/tags/proguard" version ".tar.gz"))
+       (sha256
+        (base32 "06mj7a2wwjvnag2281navwg4rbhrvjwwg3n3ky5sadyd4axnbi8l"))
+       (patches '("patches/proguard-5.2.1-jdk8-optional.patch"))
+       (modules '((guix build utils)))
+       (snippet `(for-each delete-file
+                            (find-files "." ".*\\.(class|jar|zip)$")))))
+    (build-system ant-build-system)
+    (native-inputs
+     (list gradle-package))
+    (arguments
+     `(#:jdk ,openjdk9
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (replace 'build
+           (lambda* (#:key inputs #:allow-other-keys)
+             (use-modules (srfi srfi-13))
+             (let ((gradle-classpath
+                    (string-join
+                     (find-files (assoc-ref inputs "gradle") "\\.jar$")
+                     ":")))
+               (invoke "ant" "-f" "buildscripts/build.xml" "proguard")
+               (invoke "javac" "-source" "1.8" "-target" "1.8"
+                       "-cp" (string-append gradle-classpath ":classes")
+                       "-d" "classes"
+                       "src/proguard/gradle/ProGuardTask.java")
+               (invoke "jar" "cf" "lib/proguard-gradle.jar"
+                       "-C" "classes" "proguard/gradle"))))
+         (replace 'install
+           (lambda* (#:key outputs #:allow-other-keys)
+             (let* ((out (assoc-ref outputs "out"))
+                    (m2 (string-append out "/lib/m2")))
+               (define (group-path group)
+                 (string-map (lambda (c)
+                               (if (char=? c #\.) #\/ c))
+                             group))
+               (define (artifact-base group artifact version)
+                 (string-append m2 "/" (group-path group) "/" artifact "/"
+                                version "/" artifact "-" version))
+               (define (write-pom group artifact version dependencies)
+                 (call-with-output-file
+                     (string-append (artifact-base group artifact version)
+                                    ".pom")
+                   (lambda (port)
+                     (format port
+                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>~%~
+<project xmlns=\"http://maven.apache.org/POM/4.0.0\">~%~
+  <modelVersion>4.0.0</modelVersion>~%~
+  <groupId>~a</groupId>~%~
+  <artifactId>~a</artifactId>~%~
+  <version>~a</version>~%"
+                             group artifact version)
+                     (unless (null? dependencies)
+                       (display "  <dependencies>\n" port)
+                       (for-each
+                        (lambda (dependency)
+                          (format port
+                                  "    <dependency><groupId>~a</groupId><artifactId>~a</artifactId><version>~a</version></dependency>~%"
+                                  (list-ref dependency 0)
+                                  (list-ref dependency 1)
+                                  (list-ref dependency 2)))
+                        dependencies)
+                       (display "  </dependencies>\n" port))
+                     (display "</project>\n" port))))
+               (define (install-artifact group artifact version jar dependencies)
+                 (let ((base (artifact-base group artifact version)))
+                   (mkdir-p (dirname base))
+                   (copy-file jar (string-append base ".jar"))
+                   (write-pom group artifact version dependencies)))
+               (install-artifact "net.sf.proguard" "proguard-base" ,version
+                                 "lib/proguard.jar" '())
+               (install-artifact
+                "net.sf.proguard" "proguard-gradle" ,version
+                "lib/proguard-gradle.jar"
+                (list (list "net.sf.proguard" "proguard-base" ,version)))))))))
+    (home-page "https://www.guardsquare.com/proguard")
+    (synopsis "ProGuard Gradle task")
+    (description
+     "This package builds ProGuard and its Gradle task from source and installs
+them into a local Maven repository layout.")
+    (license license:gpl2+)))
+
+(define gradle-shadow-plugin-1-2-4
+  (package
+    (name "gradle-shadow-plugin")
+    (version "1.2.4")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://github.com/johnrengelman/shadow/archive/"
+                           "refs/tags/" version ".tar.gz"))
+       (sha256
+        (base32 "0fzbwsrd18ylb3x234b4km6ghdv62vaqn0kqzd9qqgrhrlnd3vha"))
+       (patches '("patches/gradle-shadow-plugin-1.2.4-gradle-4.5.patch"))
+       (modules '((guix build utils)))
+       (snippet `(for-each delete-file
+                            (find-files "." ".*\\.(class|jar|zip)$")))))
+    (build-system ant-build-system)
+    (native-inputs
+     (list gradle-package
+           groovy
+           ant
+           java-asm-8
+           java-asm-commons-8
+           java-commons-io
+           java-jdom2
+           java-javax-inject-java6
+           java-plexus-utils))
+    (arguments
+     `(#:jdk ,openjdk9
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (replace 'build
+           (lambda* (#:key inputs #:allow-other-keys)
+             (use-modules (srfi srfi-1)
+                          (srfi srfi-13))
+             (let* ((classes "build/classes")
+                    (classpath
+                     (string-join
+                      (append-map
+                       (lambda (input)
+                         (find-files (assoc-ref inputs input) "\\.jar$"))
+                       '("gradle" "groovy" "java-asm" "java-asm-commons"
+                         "java-commons-io" "java-jdom" "java-javax-inject"
+                         "java-plexus-utils"))
+                      ":")))
+               (mkdir-p classes)
+               (apply invoke "groovyc" "-classpath" classpath "-d" classes
+                      (find-files "src/main/groovy" "\\.(groovy|java)$"))
+               (copy-recursively "src/main/resources" classes)
+               (invoke "jar" "cf" "build/shadow.jar" "-C" classes "."))))
+         (replace 'install
+           (lambda* (#:key inputs outputs #:allow-other-keys)
+             (let* ((out (assoc-ref outputs "out"))
+                    (m2 (string-append out "/lib/m2")))
+               (define (group-path group)
+                 (string-map (lambda (c)
+                               (if (char=? c #\.) #\/ c))
+                             group))
+               (define (artifact-base group artifact version)
+                 (string-append m2 "/" (group-path group) "/" artifact "/"
+                                version "/" artifact "-" version))
+               (define (write-pom group artifact version dependencies)
+                 (call-with-output-file
+                     (string-append (artifact-base group artifact version)
+                                    ".pom")
+                   (lambda (port)
+                     (format port
+                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>~%~
+<project xmlns=\"http://maven.apache.org/POM/4.0.0\">~%~
+  <modelVersion>4.0.0</modelVersion>~%~
+  <groupId>~a</groupId>~%~
+  <artifactId>~a</artifactId>~%~
+  <version>~a</version>~%"
+                             group artifact version)
+                     (unless (null? dependencies)
+                       (display "  <dependencies>\n" port)
+                       (for-each
+                        (lambda (dependency)
+                          (format port
+                                  "    <dependency><groupId>~a</groupId><artifactId>~a</artifactId><version>~a</version></dependency>~%"
+                                  (list-ref dependency 0)
+                                  (list-ref dependency 1)
+                                  (list-ref dependency 2)))
+                        dependencies)
+                       (display "  </dependencies>\n" port))
+                     (display "</project>\n" port))))
+               (define (install-artifact group artifact version jar dependencies)
+                 (let ((base (artifact-base group artifact version)))
+                   (mkdir-p (dirname base))
+                   (copy-file jar (string-append base ".jar"))
+                   (write-pom group artifact version dependencies)))
+               (install-artifact
+                "org.apache.ant" "ant" ,(package-version ant)
+                (string-append (assoc-ref inputs "ant") "/lib/ant.jar")
+                '())
+               (install-artifact
+                "com.github.jengelman.gradle.plugins" "shadow" ,version
+                "build/shadow.jar"
+                (list
+                 (list "org.apache.ant" "ant" ,(package-version ant))
+                 (list "org.jdom" "jdom2" ,(package-version java-jdom2))
+                 (list "org.ow2.asm" "asm" ,(package-version java-asm-8))
+                 (list "org.ow2.asm" "asm-commons"
+                       ,(package-version java-asm-8))
+                 (list "commons-io" "commons-io"
+                       ,(package-version java-commons-io))
+                 (list "org.codehaus.plexus" "plexus-utils"
+                       ,(package-version java-plexus-utils))
+                 (list "javax.inject" "javax.inject"
+                       ,(package-version java-javax-inject-java6)))))))
+         (delete 'generate-jar-indices)
+         (delete 'reorder-jar-content)
+         (delete 'strip-jar-timestamps))))
+    (home-page "https://github.com/johnrengelman/shadow")
+    (synopsis "Gradle plugin for creating shaded jars")
+    (description
+     "This package builds the Shadow Gradle plugin from source and installs it
+and its Guix-provided runtime dependencies into a local Maven repository layout.")
+    (license license:asl2.0)))
+
+(define (gradle-node-plugin-package version sha256sum)
+  (package
+    (name (string-append "gradle-node-plugin-" version))
+    (version version)
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://github.com/srs/gradle-node-plugin/archive/"
+                           "refs/tags/v" version ".tar.gz"))
+       (sha256
+        (base32 sha256sum))
+       (modules '((guix build utils)))
+       (snippet `(for-each delete-file
+                            (find-files "." ".*\\.(class|jar|zip)$")))))
+    (build-system ant-build-system)
+    (native-inputs
+     (list gradle-package
+           groovy))
+    (arguments
+     `(#:jdk ,openjdk9
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (replace 'build
+           (lambda* (#:key inputs #:allow-other-keys)
+             (use-modules (srfi srfi-13))
+             (let* ((classes "build/classes")
+                    (classpath
+                     (string-join
+                      (append (find-files (assoc-ref inputs "gradle") "\\.jar$")
+                              (find-files (assoc-ref inputs "groovy") "\\.jar$"))
+                      ":")))
+               (mkdir-p classes)
+               (apply invoke "groovyc" "-classpath" classpath "-d" classes
+                      (find-files "src/main/groovy" "\\.(groovy|java)$"))
+               (copy-recursively "src/main/resources" classes)
+               (invoke "jar" "cf" "build/gradle-node-plugin.jar"
+                       "-C" classes "."))))
+         (replace 'install
+           (lambda* (#:key outputs #:allow-other-keys)
+             (let* ((out (assoc-ref outputs "out"))
+                    (m2 (string-append out "/lib/m2")))
+               (define (group-path group)
+                 (string-map (lambda (c)
+                               (if (char=? c #\.) #\/ c))
+                             group))
+               (define (artifact-base group artifact version)
+                 (string-append m2 "/" (group-path group) "/" artifact "/"
+                                version "/" artifact "-" version))
+               (define (write-pom group artifact version dependencies)
+                 (call-with-output-file
+                     (string-append (artifact-base group artifact version)
+                                    ".pom")
+                   (lambda (port)
+                     (format port
+                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>~%~
+<project xmlns=\"http://maven.apache.org/POM/4.0.0\">~%~
+  <modelVersion>4.0.0</modelVersion>~%~
+  <groupId>~a</groupId>~%~
+  <artifactId>~a</artifactId>~%~
+  <version>~a</version>~%"
+                             group artifact version)
+                     (unless (null? dependencies)
+                       (display "  <dependencies>\n" port)
+                       (for-each
+                        (lambda (dependency)
+                          (format port
+                                  "    <dependency><groupId>~a</groupId><artifactId>~a</artifactId><version>~a</version></dependency>~%"
+                                  (list-ref dependency 0)
+                                  (list-ref dependency 1)
+                                  (list-ref dependency 2)))
+                        dependencies)
+                       (display "  </dependencies>\n" port))
+                     (display "</project>\n" port))))
+               (define (install-artifact group artifact version jar dependencies)
+                 (let ((base (artifact-base group artifact version)))
+                   (mkdir-p (dirname base))
+                   (copy-file jar (string-append base ".jar"))
+                   (write-pom group artifact version dependencies)))
+               (install-artifact "com.moowork.gradle" "gradle-node-plugin"
+                                 ,version "build/gradle-node-plugin.jar"
+                                 '()))))
+         (delete 'generate-jar-indices)
+         (delete 'reorder-jar-content)
+         (delete 'strip-jar-timestamps))))
+    (home-page "https://github.com/srs/gradle-node-plugin")
+    (synopsis "Gradle plugin for Node.js")
+    (description
+     "This package builds the Moowork Gradle Node plugin from source and
+installs it into a local Maven repository layout.")
+    (license license:asl2.0)))
+
+(define gradle-node-plugin-0-11
+  (gradle-node-plugin-package
+   "0.11"
+   "1d4r9dljdz06m1bvrfr1a1l8y59kqrgqw1vj3rw4drfjc9q3yign"))
+
+(define gradle-node-plugin-1-2-0
+  (gradle-node-plugin-package
+   "1.2.0"
+   "0mr8lnzisnifsi3zkrhv3pfc9lj35420cz2rrbm6hlj0j1m2drbw"))
+
+(define gradle-karma-plugin-1-4-4
+  (package
+    (name "gradle-karma-plugin")
+    (version "1.4.4")
+    (source
+     (origin
+       (method url-fetch)
+       (uri "https://github.com/craigburke/karma-gradle/archive/0070cbf5e1f6408a7dd8af046bdbf2ed6fcfe943.tar.gz")
+       (file-name (string-append "karma-gradle-" version ".tar.gz"))
+       (sha256
+        (base32 "1ib13lsdqv9jxsiqix2zr6k65bxrb46bmpbr39b98qy410cyzy5l"))
+       (modules '((guix build utils)))
+       (snippet `(for-each delete-file
+                            (find-files "." ".*\\.(class|jar|zip)$")))))
+    (build-system ant-build-system)
+    (native-inputs
+     (list gradle-package
+           groovy
+           gradle-node-plugin-0-11))
+    (arguments
+     `(#:jdk ,openjdk9
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (replace 'build
+           (lambda* (#:key inputs #:allow-other-keys)
+             (use-modules (srfi srfi-13))
+             (let* ((classes "build/classes")
+                    (classpath
+                     (string-join
+                      (append (find-files (assoc-ref inputs "gradle") "\\.jar$")
+                              (find-files (assoc-ref inputs "groovy") "\\.jar$")
+                              (find-files (assoc-ref inputs "gradle-node-plugin-0.11")
+                                          "\\.jar$"))
+                      ":")))
+               (mkdir-p classes)
+               (apply invoke "groovyc" "-classpath" classpath "-d" classes
+                      (find-files "src/main/groovy" "\\.(groovy|java)$"))
+               (copy-recursively "src/main/resources" classes)
+               (invoke "jar" "cf" "build/karma.jar" "-C" classes "."))))
+         (replace 'install
+           (lambda* (#:key outputs #:allow-other-keys)
+             (let* ((out (assoc-ref outputs "out"))
+                    (m2 (string-append out "/lib/m2")))
+               (define (group-path group)
+                 (string-map (lambda (c)
+                               (if (char=? c #\.) #\/ c))
+                             group))
+               (define (artifact-base group artifact version)
+                 (string-append m2 "/" (group-path group) "/" artifact "/"
+                                version "/" artifact "-" version))
+               (define (write-pom group artifact version dependencies)
+                 (call-with-output-file
+                     (string-append (artifact-base group artifact version)
+                                    ".pom")
+                   (lambda (port)
+                     (format port
+                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>~%~
+<project xmlns=\"http://maven.apache.org/POM/4.0.0\">~%~
+  <modelVersion>4.0.0</modelVersion>~%~
+  <groupId>~a</groupId>~%~
+  <artifactId>~a</artifactId>~%~
+  <version>~a</version>~%"
+                             group artifact version)
+                     (unless (null? dependencies)
+                       (display "  <dependencies>\n" port)
+                       (for-each
+                        (lambda (dependency)
+                          (format port
+                                  "    <dependency><groupId>~a</groupId><artifactId>~a</artifactId><version>~a</version></dependency>~%"
+                                  (list-ref dependency 0)
+                                  (list-ref dependency 1)
+                                  (list-ref dependency 2)))
+                        dependencies)
+                       (display "  </dependencies>\n" port))
+                     (display "</project>\n" port))))
+               (define (install-artifact group artifact version jar dependencies)
+                 (let ((base (artifact-base group artifact version)))
+                   (mkdir-p (dirname base))
+                   (copy-file jar (string-append base ".jar"))
+                   (write-pom group artifact version dependencies)))
+               (install-artifact
+                "com.craigburke.gradle" "karma" ,version "build/karma.jar"
+                (list (list "com.moowork.gradle" "gradle-node-plugin"
+                            ,(package-version gradle-node-plugin-0-11)))))))
+         (delete 'generate-jar-indices)
+         (delete 'reorder-jar-content)
+         (delete 'strip-jar-timestamps))))
+    (home-page "https://github.com/craigburke/karma-gradle")
+    (synopsis "Gradle plugin for running tests with Karma")
+    (description
+     "This package builds the Karma Gradle plugin from official source and
+installs it into a local Maven repository layout.")
+    (license license:asl2.0)))
+
+(define (kotlin-gradle-plugin-bootstrap-package version sha256sum bootstrap-compiler)
+  (package
+    (name "kotlin-gradle-plugin-bootstrap")
+    (version version)
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://github.com/JetBrains/kotlin/archive/"
+                           "refs/tags/v" version ".tar.gz"))
+       (file-name (string-append "kotlin-" version ".tar.gz"))
+       (sha256
+        (base32 sha256sum))
+       (patches (list (string-append
+                       "patches/kotlin-gradle-plugin-bootstrap-"
+                       version ".patch")))
+       (modules '((guix build utils)))
+       (snippet `(for-each delete-file
+                            (find-files "." ".*\\.(a|class|exe|jar|so|zip)$")))))
+    (native-inputs
+     (list bootstrap-compiler
+           gradle-package
+           gradle-karma-plugin-1-4-4
+           gradle-node-plugin-0-11
+           gradle-node-plugin-1-2-0
+           groovy
+           gradle-shadow-plugin-1-2-4
+           intellij-annotations-172
+           java-asm-8
+           java-asm-commons-8
+           java-commons-io
+           java-commons-lang
+           java-hamcrest-core
+           java-hamcrest-parent-pom
+           java-jdom2
+           java-javax-inject-java6
+           java-junit
+           java-plexus-utils
+           java-protobuf-api-2.6.1
+           java-proguard-gradle-5-2-1
+           java-slf4j-api))
+    (build-system ant-build-system)
+    (arguments
+     `(#:jdk ,icedtea-8
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (delete 'configure)
+         (replace 'build
+           (lambda* (#:key inputs #:allow-other-keys)
+             (use-modules (srfi srfi-1)
+                          (srfi srfi-13))
+             (let* ((classes "build/classes")
+                    (api-classes "build/api-classes")
+                    (java-classes "build/java-classes")
+                    (jars "build/jars")
+                    (kotlin-lib (string-append (assoc-ref inputs "kotlin") "/lib"))
+                    (gradle-lib (string-append (assoc-ref inputs "gradle") "/lib"))
+                    (kotlin-classpath
+                     (string-join (find-files kotlin-lib "\\.jar$") ":"))
+                    (classpath
+                     (string-join
+                      (append (find-files gradle-lib "\\.jar$")
+                              (find-files kotlin-lib "\\.jar$")
+                              (find-files (assoc-ref inputs "java-commons-io")
+                                          "\\.jar$")
+                              (find-files (assoc-ref inputs "java-commons-lang")
+                                          "\\.jar$")
+                              (find-files (assoc-ref inputs "java-javax-inject")
+                                          "\\.jar$")
+                              (find-files (assoc-ref inputs "java-slf4j-api")
+                                          "\\.jar$")
+                              (find-files (assoc-ref inputs "groovy")
+                                          "\\.jar$"))
+                      ":"))
+                    (api-sources
+                     (find-files "libraries/tools/kotlin-gradle-plugin-api/src/main/kotlin"
+                                 "\\.kt$"))
+                    (plugin-sources
+                     (append
+                      (find-files "libraries/tools/kotlin-gradle-plugin/src/main/kotlin"
+                                  "\\.kt$")
+                      (find-files "compiler/compiler-runner/src" "\\.kt$")
+                      (find-files
+                       "libraries/tools/kotlin-annotation-processing/src/main/kotlin/org/jetbrains/kotlin/annotation"
+                       "\\.kt$"))))
+               (mkdir-p classes)
+               (mkdir-p api-classes)
+               (mkdir-p java-classes)
+               (mkdir-p jars)
+               (apply invoke "java" "-cp" kotlin-classpath
+                      "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+                      "-no-stdlib" "-no-reflect"
+                      "-cp" classpath
+                      "-d" api-classes
+                      api-sources)
+               (invoke "jar" "cf" "build/jars/kotlin-gradle-plugin-api.jar"
+                       "-C" api-classes ".")
+               (invoke "javac" "-source" "1.8" "-target" "1.8"
+                       "-cp" (string-append
+                              classpath
+                              ":build/jars/kotlin-gradle-plugin-api.jar")
+                       "-d" java-classes
+                       "libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/ParentLastURLClassLoader.java")
+               (apply invoke "java" "-cp" kotlin-classpath
+                      "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+                      "-no-stdlib" "-no-reflect"
+                      "-cp" (string-append
+                             classpath
+                             ":build/jars/kotlin-gradle-plugin-api.jar:"
+                             java-classes)
+                      "-d" classes
+                      plugin-sources)
+               (copy-recursively java-classes classes)
+               (let ((resources
+                      "libraries/tools/kotlin-gradle-plugin/src/main/resources"))
+                 (copy-recursively (string-append resources "/META-INF")
+                                   (string-append classes "/META-INF"))
+                 (copy-file (string-append resources "/project.properties")
+                            (string-append classes "/project.properties")))
+               (call-with-output-file (string-append classes "/project.properties")
+                 (lambda (port)
+                   (format port "project.version=~a~%" ,version)))
+               (invoke "jar" "cf" "build/jars/kotlin-gradle-plugin.jar"
+                       "-C" classes "."))))
+         (replace 'install
+           (lambda* (#:key inputs outputs #:allow-other-keys)
+             (let* ((out (assoc-ref outputs "out"))
+                    (m2 (string-append out "/lib/m2"))
+                    (jars "build/jars")
+                    (daemon-client-jar
+                     (string-append jars "/kotlin-daemon-client.jar"))
+                    (kotlin-lib (string-append (assoc-ref inputs "kotlin") "/lib")))
+               (define (group-path group)
+                 (string-map (lambda (c)
+                               (if (char=? c #\.) #\/ c))
+                             group))
+               (define (artifact-base group artifact version)
+                 (string-append m2 "/" (group-path group) "/" artifact "/"
+                                version "/" artifact "-" version))
+               (define (write-pom group artifact version dependencies)
+                 (call-with-output-file
+                     (string-append (artifact-base group artifact version)
+                                    ".pom")
+                   (lambda (port)
+                     (format port
+                             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>~%~
+<project xmlns=\"http://maven.apache.org/POM/4.0.0\">~%~
+  <modelVersion>4.0.0</modelVersion>~%~
+  <groupId>~a</groupId>~%~
+  <artifactId>~a</artifactId>~%~
+  <version>~a</version>~%"
+                             group artifact version)
+                     (unless (null? dependencies)
+                       (display "  <dependencies>\n" port)
+                       (for-each
+                        (lambda (dependency)
+                          (format port
+                                  "    <dependency><groupId>~a</groupId><artifactId>~a</artifactId><version>~a</version></dependency>~%"
+                                  (list-ref dependency 0)
+                                  (list-ref dependency 1)
+                                  (list-ref dependency 2)))
+                        dependencies)
+                       (display "  </dependencies>\n" port))
+                     (display "</project>\n" port))))
+               (define (install-artifact group artifact version jar dependencies)
+                 (let ((base (artifact-base group artifact version)))
+                   (mkdir-p (dirname base))
+                   (copy-file jar (string-append base ".jar"))
+                   (write-pom group artifact version dependencies)))
+               (define (jar-without-index jar file-name)
+                 (let* ((base (string-append "build/jars-without-index/"
+                                             file-name))
+                        (classes (string-append base "-classes"))
+                        (manifest (string-append classes
+                                                 "/META-INF/MANIFEST.MF"))
+                        (saved-manifest (string-append base ".manifest"))
+                        (clean-jar (string-append base ".jar")))
+                   (when (file-exists? classes)
+                     (delete-file-recursively classes))
+                   (mkdir-p classes)
+                   (with-directory-excursion classes
+                     (invoke "jar" "xf" jar))
+                   (when (file-exists? (string-append classes
+                                                      "/META-INF/INDEX.LIST"))
+                     (delete-file (string-append classes
+                                                 "/META-INF/INDEX.LIST")))
+                   (if (file-exists? manifest)
+                       (begin
+                         (copy-file manifest saved-manifest)
+                         (delete-file manifest)
+                         (invoke "jar" "cfm" clean-jar saved-manifest
+                                 "-C" classes "."))
+                       (invoke "jar" "cf" clean-jar "-C" classes "."))
+                   clean-jar))
+               (define (single-file directory pattern)
+                 (let ((files (find-files directory pattern)))
+                   (if (= 1 (length files))
+                       (car files)
+                       (throw 'no-or-multiple-files-found directory pattern files))))
+               (define (make-daemon-client-jar)
+                 (let ((classes "build/daemon-client-pruned"))
+                   (mkdir-p classes)
+                   (with-directory-excursion classes
+                     (invoke "jar" "xf"
+                             (string-append kotlin-lib
+                                            "/kotlin-daemon-client.jar"))
+                     (delete-file-recursively "net/rubygrapefruit")
+                     (when (file-exists? "META-INF/INDEX.LIST")
+                       (delete-file "META-INF/INDEX.LIST")))
+                   (invoke "jar" "cf" daemon-client-jar
+                           "-C" classes ".")))
+               (make-daemon-client-jar)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "gradle-node-plugin-0.11")
+                                   "/lib/m2")
+                                  m2)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "gradle-node-plugin-1.2.0")
+                                   "/lib/m2")
+                                  m2)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "gradle-karma-plugin")
+                                   "/lib/m2")
+                                  m2)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "gradle-shadow-plugin")
+                                   "/lib/m2")
+                                  m2)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "java-proguard-gradle")
+                                   "/lib/m2")
+                                  m2)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "java-junit")
+                                   "/lib/m2")
+                                  m2)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "java-hamcrest-core")
+                                   "/lib/m2")
+                                  m2)
+               (copy-recursively (string-append
+                                   (assoc-ref inputs "java-hamcrest-parent-pom")
+                                   "/lib/m2")
+                                  m2)
+               (define compiler-jar
+                 (let ((for-maven (string-append kotlin-lib
+                                                  "/kotlin-compiler-for-maven.jar")))
+                   (if (file-exists? for-maven)
+                       for-maven
+                       (string-append kotlin-lib "/kotlin-compiler.jar"))))
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-gradle-plugin" ,version
+                "build/jars/kotlin-gradle-plugin.jar"
+                (list
+                 (list "org.jetbrains.kotlin" "kotlin-gradle-plugin-api" ,version)
+                 (list "org.jetbrains.kotlin" "kotlin-stdlib" ,version)
+                 (list "org.jetbrains.kotlin" "kotlin-compiler-embeddable" ,version)
+                 (list "org.jetbrains.kotlin" "kotlin-compiler-client-embeddable"
+                       ,version)
+                 (list "net.rubygrapefruit" "native-platform" "0.14")
+                 (list "org.jetbrains.kotlin" "kotlin-daemon-client" ,version)
+                 (list "commons-io" "commons-io"
+                       ,(package-version java-commons-io))
+                 (list "commons-lang" "commons-lang"
+                       ,(package-version java-commons-lang))))
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-gradle-plugin-api" ,version
+                "build/jars/kotlin-gradle-plugin-api.jar" '())
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-stdlib" ,version
+                (jar-without-index (string-append kotlin-lib
+                                                  "/kotlin-stdlib.jar")
+                                   "kotlin-stdlib")
+                '())
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-script-runtime" ,version
+                (jar-without-index (string-append
+                                    kotlin-lib "/kotlin-script-runtime.jar")
+                                   "kotlin-script-runtime")
+                (list (list "org.jetbrains.kotlin" "kotlin-stdlib" ,version)))
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-reflect" ,version
+                (jar-without-index (string-append kotlin-lib
+                                                  "/kotlin-reflect.jar")
+                                   "kotlin-reflect")
+                (list (list "org.jetbrains.kotlin" "kotlin-stdlib" ,version)))
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-compiler-embeddable" ,version
+                (jar-without-index compiler-jar "kotlin-compiler-embeddable")
+                (list (list "org.jetbrains.kotlin" "kotlin-stdlib" ,version)
+                      (list "org.jetbrains.kotlin" "kotlin-script-runtime"
+                            ,version)))
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-compiler-client-embeddable"
+                ,version
+                (jar-without-index
+                 (string-append kotlin-lib
+                                "/kotlin-compiler-client-embeddable.jar")
+                 "kotlin-compiler-client-embeddable")
+               '())
+               (install-artifact
+                "org.jetbrains.kotlin" "kotlin-daemon-client" ,version
+                daemon-client-jar
+                (list (list "net.rubygrapefruit" "native-platform" "0.14")))
+               (install-artifact
+                "net.rubygrapefruit" "native-platform" "0.14"
+                (single-file (assoc-ref inputs "gradle")
+                             "native-platform-0\\.14\\.jar$")
+                (list
+                 (list "net.rubygrapefruit"
+                       "native-platform-linux-amd64" "0.14")
+                 (list "net.rubygrapefruit"
+                       "native-platform-linux-amd64-ncurses6" "0.14")))
+               (install-artifact
+                "net.rubygrapefruit" "native-platform-linux-amd64" "0.14"
+                (single-file (assoc-ref inputs "gradle")
+                             "native-platform-linux-amd64-0\\.14\\.jar$")
+                '())
+               (install-artifact
+                "net.rubygrapefruit"
+                "native-platform-linux-amd64-ncurses6" "0.14"
+                (single-file (assoc-ref inputs "gradle")
+                             "native-platform-linux-amd64-ncurses6-0\\.14\\.jar$")
+                '())
+               (install-artifact
+                "commons-io" "commons-io" ,(package-version java-commons-io)
+                (single-file (assoc-ref inputs "java-commons-io")
+                             "commons-io-[0-9.]+\\.jar$")
+                '())
+               (install-artifact
+                "commons-lang" "commons-lang" ,(package-version java-commons-lang)
+                (single-file (assoc-ref inputs "java-commons-lang")
+                             "commons-lang-[0-9.]+\\.jar$")
+                '())
+               (install-artifact
+                "org.jdom" "jdom2" ,(package-version java-jdom2)
+                (single-file (assoc-ref inputs "java-jdom")
+                             "jdom-2\\.x-[^-]+\\.jar$")
+                '())
+               (install-artifact
+                "org.ow2.asm" "asm" ,(package-version java-asm-8)
+                (single-file (assoc-ref inputs "java-asm") "asm8\\.jar$")
+                '())
+               (install-artifact
+                "org.ow2.asm" "asm-commons" ,(package-version java-asm-8)
+                (single-file (assoc-ref inputs "java-asm-commons")
+                             "asm-commons8\\.jar$")
+                '())
+               (install-artifact
+                "org.codehaus.plexus" "plexus-utils"
+                ,(package-version java-plexus-utils)
+                (single-file (assoc-ref inputs "java-plexus-utils")
+                             "plexus-utils-[0-9.]+\\.jar$")
+                '())
+               (install-artifact
+                "com.google.protobuf" "protobuf-java"
+                ,(package-version java-protobuf-api-2.6.1)
+                (string-append (assoc-ref inputs "java-protobuf-api")
+                               "/share/java/protobuf.jar")
+                '())
+               (copy-file
+                (string-append (assoc-ref inputs "java-protobuf-api")
+                               "/share/java/protobuf-sources.jar")
+                (string-append
+                 (artifact-base "com.google.protobuf" "protobuf-java"
+                                ,(package-version java-protobuf-api-2.6.1))
+                 "-sources.jar"))
+               (install-artifact
+                "org.jetbrains" "annotations" "13.0"
+                (string-append (assoc-ref inputs "intellij-annotations")
+                               "/share/java/intellij-annotations.jar")
+               '())
+               (install-artifact
+                "javax.inject" "javax.inject"
+                ,(package-version java-javax-inject-java6)
+                (single-file (assoc-ref inputs "java-javax-inject")
+                             "javax.inject-[0-9.]+\\.jar$")
+                '()))))
+         (delete 'generate-jar-indices)
+         (delete 'reorder-jar-content)
+         (delete 'strip-jar-timestamps))))
+    (home-page "https://kotlinlang.org/")
+    (synopsis "Bootstrap build of the Kotlin Gradle plugin")
+    (description
+     "This package builds the Kotlin Gradle plugin from Kotlin source and installs
+it into a local Maven repository layout for bootstrapping later Kotlin releases.")
+    (license license:asl2.0)))
+
+(define kotlin-gradle-plugin-bootstrap-1.1.2
+  (kotlin-gradle-plugin-bootstrap-package
+   "1.1.2" "09mwnkzzgvbw4wnhdn4byx8wqalsp70v5b8r6glyy3z9zx4ar2v9"
+   kotlin-1.1.2-5))
+
+(define kotlin-1.1.3-2
+  (release-package-by-inheriting-kotlin-package kotlin-1.1.2-5
+    "1.1.3-2" "1ixfiyla4f54z26ml8hkwcfdy14cdn0y0hc66fj62wfbsx57v4vi"
+    '()
+    #:set-native-inputs (lambda (inherited-inputs)
+                          (modify-inputs inherited-inputs
+                            (append java-javaslang-2.0.6
+                                    java-hawtjni
+                                    java-sonatype-aether-connector-wagon-1.13
+                                    kotlin-gradle-plugin-bootstrap-1.1.2
+                                    gradle-package)))
+    #:set-phases (lambda (inherited-phases)
+                   `(modify-phases ,inherited-phases
+                      (replace 'set-jdk-variables
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (setenv "JDK_16" ,(gexp-input icedtea-7 "jdk"))
+                          (setenv "JDK_17" ,(gexp-input icedtea-7 "jdk"))
+                          (setenv "JDK_18" ,(gexp-input icedtea-8 "jdk"))
+                          (setenv "GRADLE_JAVA_HOME" ,(gexp-input openjdk9 "jdk"))
+                          (setenv "KOTLIN_BOOTSTRAP_MAVEN_REPO"
+                                  (string-append
+                                   (assoc-ref inputs
+                                              "kotlin-gradle-plugin-bootstrap")
+                                   "/lib/m2"))
+                          (setenv "KOTLIN_MAVEN_WAGON_CONNECTOR_JAR"
+                                  (car (find-files
+                                        (assoc-ref inputs
+                                                   "java-sonatype-aether-connector-wagon")
+                                        "aether-connector-wagon-.*\\.jar$")))))
+                      (add-after 'prepare-dependencies 'prepare-1.1.3-dependencies
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-javaslang")
+                                    "/share/java/javaslang-2.0.6.jar")
+                            "dependencies/javaslang-2.0.6.jar")
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-hawtjni")
+                                    "/lib/m2/org/fusesource/hawtjni/"
+                                    "hawtjni-runtime/"
+                                    ,(package-version java-hawtjni)
+                                    "/hawtjni-runtime-"
+                                    ,(package-version java-hawtjni)
+                                    ".jar")
+                            "dependencies/hawtjni-runtime.jar")
+                          (symlink (string-append ,java-args4j
+                                                  "/share/java/args4j.jar")
+                            "dependencies/closure-compiler-args4j.jar")
+                          (symlink (string-append ,java-gson
+                                                  "/share/java/gson.jar")
+                            "dependencies/closure-compiler-gson.jar")
+                          (symlink (string-append
+                                    ,java-guava-patched-20
+                                    "/lib/m2/com/google/guava/guava/20.0/"
+                                    "guava-20.0.jar")
+                            "dependencies/closure-compiler-guava.jar")
+                          (symlink (string-append ,java-jsr305
+                                                  "/share/java/jsr305.jar")
+                            "dependencies/closure-compiler-jsr305.jar")
+                          (symlink (string-append ,java-protobuf-api-2.5
+                                                  "/share/java/protobuf.jar")
+                            "dependencies/closure-compiler-protobuf.jar")))
+                      (replace 'add-noverify
+                        (lambda _
+                          (setenv "ANT_OPTS" "-noverify -Xmx2048m")))))))
+
+(define kotlin-gradle-plugin-bootstrap-1.1.3
+  (kotlin-gradle-plugin-bootstrap-package
+   "1.1.3" "103zqz5nwsk12397l93mk88rdqnf4jf2vgrvpp1gmnlvq7dcn8cv"
+   kotlin-1.1.3-2))
+
+(define kotlinx-coroutines-core-0.14.1
+  (package
+    (name "kotlinx-coroutines-core")
+    (version "0.14.1")
+    (source
+     (origin
+       (method url-fetch)
+       (uri "https://github.com/Kotlin/kotlinx.coroutines/archive/refs/tags/0.14.tar.gz")
+       (file-name (string-append name "-" version ".tar.gz"))
+       (sha256
+        (base32 "1dng6lw3gc1c6a0pzghz6c7lp9mx3xa2z450715fjzmiblmmna8x"))
+       (modules '((guix build utils)))
+       (snippet `(for-each delete-file
+                            (find-files "." ".*\\.(class|jar|zip)$")))))
+    (build-system ant-build-system)
+    (native-inputs
+     (list kotlin-1.1.3-2))
+    (arguments
+     `(#:jdk ,icedtea-8
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (delete 'configure)
+         (replace 'build
+           (lambda* (#:key inputs #:allow-other-keys)
+             (use-modules (srfi srfi-13))
+             (let* ((classes "build/classes")
+                    (kotlin-lib (string-append (assoc-ref inputs "kotlin")
+                                               "/lib"))
+                    (kotlin-classpath
+                     (string-join (find-files kotlin-lib "\\.jar$") ":"))
+                    (stdlib (string-append kotlin-lib "/kotlin-stdlib.jar")))
+               (mkdir-p classes)
+               (apply invoke "java" "-cp" kotlin-classpath
+                      "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+                      "-no-reflect"
+                      "-jvm-target" "1.6"
+                      "-Xcoroutines=enable"
+                      "-cp" stdlib
+                      "-d" classes
+                      (find-files "kotlinx-coroutines-core/src/main/kotlin"
+                                  "\\.kt$")))))
+         (replace 'install
+           (lambda* (#:key outputs #:allow-other-keys)
+             (let ((java (string-append (assoc-ref outputs "out")
+                                        "/share/java")))
+               (mkdir-p java)
+               (invoke "jar" "cf"
+                       (string-append java "/kotlinx-coroutines-core-"
+                                      ,version ".jar")
+                       "-C" "build/classes" ".")
+               (symlink (string-append "kotlinx-coroutines-core-"
+                                       ,version ".jar")
+                        (string-append java
+                                       "/kotlinx-coroutines-core.jar")))))
+         (delete 'generate-jar-indices)
+         (delete 'reorder-jar-content)
+         (delete 'strip-jar-timestamps))))
+    (home-page "https://github.com/Kotlin/kotlinx.coroutines")
+    (synopsis "Kotlin coroutines core library")
+    (description
+     "This package builds the core kotlinx.coroutines library from source for
+use while bootstrapping Kotlin 1.1.x.")
+    (license license:asl2.0)))
+
+(define kotlin-1.1.4-3
+  (release-package-by-inheriting-kotlin-package kotlin-1.1.3-2
+    "1.1.4-3" "1xlxnngdgbwghgnizmv6n1xfzp2h0nzb1pkl2czwar8wisv6clay"
+    '()
+    #:set-native-inputs (lambda (inherited-inputs)
+                          (modify-inputs inherited-inputs
+                            (replace "kotlin" kotlin-1.1.3-2)
+                            (replace "kotlin-gradle-plugin-bootstrap"
+                                     kotlin-gradle-plugin-bootstrap-1.1.3)
+                            (append java-json-org-20160807
+                                    kotlinx-coroutines-core-0.14.1)))
+    #:set-phases (lambda (inherited-phases)
+                   `(modify-phases ,(remove-phase-operation
+                                      'prepare-1.1.3-dependencies
+                                      inherited-phases)
+                      (add-after 'prepare-dependencies 'prepare-1.1.4-dependencies
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-javaslang")
+                                    "/share/java/javaslang-2.0.6.jar")
+                            "dependencies/javaslang-2.0.6.jar")
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-hawtjni")
+                                    "/lib/m2/org/fusesource/hawtjni/"
+                                    "hawtjni-runtime/"
+                                    ,(package-version java-hawtjni)
+                                    "/hawtjni-runtime-"
+                                    ,(package-version java-hawtjni)
+                                    ".jar")
+                            "dependencies/hawtjni-runtime.jar")
+                          (symlink (string-append ,java-args4j
+                                                  "/share/java/args4j.jar")
+                            "dependencies/closure-compiler-args4j.jar")
+                          (symlink (string-append ,java-gson
+                                                  "/share/java/gson.jar")
+                            "dependencies/closure-compiler-gson.jar")
+                          (symlink (string-append
+                                    ,java-guava-patched-20
+                                    "/lib/m2/com/google/guava/guava/20.0/"
+                                    "guava-20.0.jar")
+                            "dependencies/closure-compiler-guava.jar")
+                          (symlink (string-append ,java-jsr305
+                                                  "/share/java/jsr305.jar")
+                            "dependencies/closure-compiler-jsr305.jar")
+                          (symlink (string-append ,java-protobuf-api-2.5
+                                                  "/share/java/protobuf.jar")
+                            "dependencies/closure-compiler-protobuf.jar")
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-json-org")
+                                    "/share/java/json-org.jar")
+                            "dependencies/json-org.jar")
+                          (symlink (string-append
+                                    (assoc-ref inputs "kotlinx-coroutines-core")
+                                    "/share/java/kotlinx-coroutines-core.jar")
+                            "dependencies/kotlinx-coroutines-core.jar")))
+                      (add-after 'prepare-1.1.4-dependencies
+                          'build-script-runtime-bootstrap
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (use-modules (srfi srfi-13))
+                          (let* ((classes "build/script-runtime-bootstrap")
+                                 (kotlin-lib (string-append
+                                              ,(gexp-input kotlin-1.1.3-2)
+                                              "/lib"))
+                                 (kotlin-classpath
+                                  (string-join
+                                   (find-files kotlin-lib "\\.jar$") ":")))
+                            (mkdir-p classes)
+                            (apply invoke "java" "-cp" kotlin-classpath
+                                   "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+                                   "-no-reflect"
+                                   "-Xallow-kotlin-package"
+                                   "-jvm-target" "1.6"
+                                   "-cp"
+                                   (string-append
+                                    kotlin-lib "/kotlin-stdlib.jar")
+                                   "-d" classes
+                                   (find-files "core/script.runtime/src"
+                                               "\\.kt$"))
+                            (invoke "jar" "cf"
+                                    "dependencies/kotlin-script-runtime-bootstrap.jar"
+                                    "-C" classes "."))))
+	                      (add-after 'build 'install-compiler-embeddable
+	                        (lambda* (#:key outputs #:allow-other-keys)
+	                          (let* ((lib (string-append (assoc-ref outputs "out")
+	                                                     "/lib"))
+	                                 (kotlin-classpath
+	                                  (string-join
+	                                   (find-files lib "\\.jar$") ":"))
+	                                 (rules "dist/kotlin-compiler-embeddable.rules")
+		                                 (compiler-jar
+		                                  "dist/kotlin-compiler-for-maven.jar")
+		                                 (embeddable-jar
+		                                  "dist/kotlin-compiler-embeddable.jar")
+		                                 (metadata-relocated-embeddable-jar
+		                                  (string-append
+		                                   embeddable-jar
+		                                   ".metadata-relocated"))
+		                                 (sam-with-receiver-jar
+		                                  (string-append
+		                                   lib
+		                                   "/sam-with-receiver-compiler-plugin.jar"))
+		                                 (relocated-sam-with-receiver-jar
+		                                  "dist/kotlin-sam-with-receiver-compiler-plugin.jar")
+		                                 (metadata-relocated-sam-with-receiver-jar
+		                                  (string-append
+		                                   relocated-sam-with-receiver-jar
+		                                   ".metadata-relocated"))
+		                                 (metadata-relocator
+		                                  "dist/relocate-kotlin-metadata.kts"))
+		                            (define (relocate-jar input output)
+		                              (invoke "java" "-jar" "dependencies/jarjar.jar"
+		                                      "process" rules input output))
+		                            (define (relocate-kotlin-metadata input
+		                                                              output)
+		                              (invoke "java" "-cp" kotlin-classpath
+		                                      "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+		                                      "-cp" kotlin-classpath
+		                                      "-script" metadata-relocator
+		                                      input output))
+	                            (mkdir-p lib)
+	                            (call-with-output-file rules
+	                              (lambda (port)
+	                                (display
+	                                 (string-append
+	                                  "rule com.intellij.** org.jetbrains.kotlin.com.intellij.@1\n"
+	                                  "rule com.google.** org.jetbrains.kotlin.com.google.@1\n"
+	                                  "rule org.apache.** org.jetbrains.kotlin.org.apache.@1\n"
+	                                  "rule org.jdom.** org.jetbrains.kotlin.org.jdom.@1\n"
+	                                  "rule org.fusesource.** org.jetbrains.kotlin.org.fusesource.@1\n"
+	                                  "rule org.picocontainer.** org.jetbrains.kotlin.org.picocontainer.@1\n"
+	                                  "rule jline.** org.jetbrains.kotlin.jline.@1\n"
+	                                  "rule gnu.** org.jetbrains.kotlin.gnu.@1\n"
+	                                  "rule javax.inject.** org.jetbrains.kotlin.javax.inject.@1\n"
+		                                  "rule kotlinx.coroutines.** org.jetbrains.kotlin.kotlinx.coroutines.@1\n")
+		                                 port)))
+		                            (call-with-output-file metadata-relocator
+		                              (lambda (port)
+		                                (display
+		                                 (string-append
+		                                  "import org.jetbrains.org.objectweb.asm.*\n"
+		                                  "import java.io.BufferedOutputStream\n"
+		                                  "import java.io.File\n"
+		                                  "import java.io.FileOutputStream\n"
+		                                  "import java.util.jar.JarFile\n"
+		                                  "import java.util.zip.ZipEntry\n"
+		                                  "import java.util.zip.ZipOutputStream\n"
+		                                  "\n"
+		                                  "fun main(args: Array<String>) {\n"
+		                                  "    if (args.size != 2) {\n"
+		                                  "        error(\"Usage: kotlinc -script relocate-kotlin-metadata.kts <path-to-in-jar> <path-to-out-jar>\")\n"
+		                                  "    }\n"
+		                                  "\n"
+		                                  "    val relocations = listOf(\n"
+		                                  "        \"com.intellij\" to \"org.jetbrains.kotlin.com.intellij\",\n"
+		                                  "        \"com.google\" to \"org.jetbrains.kotlin.com.google\",\n"
+		                                  "        \"org.apache\" to \"org.jetbrains.kotlin.org.apache\",\n"
+		                                  "        \"org.jdom\" to \"org.jetbrains.kotlin.org.jdom\",\n"
+		                                  "        \"org.fusesource\" to \"org.jetbrains.kotlin.org.fusesource\",\n"
+		                                  "        \"org.picocontainer\" to \"org.jetbrains.kotlin.org.picocontainer\",\n"
+		                                  "        \"jline\" to \"org.jetbrains.kotlin.jline\",\n"
+		                                  "        \"gnu\" to \"org.jetbrains.kotlin.gnu\",\n"
+		                                  "        \"javax.inject\" to \"org.jetbrains.kotlin.javax.inject\",\n"
+		                                  "        \"kotlinx.coroutines\" to \"org.jetbrains.kotlin.kotlinx.coroutines\")\n"
+		                                  "\n"
+		                                  "    fun relocateString(value: String): String {\n"
+		                                  "        var result = value\n"
+		                                  "        for ((from, to) in relocations) {\n"
+		                                  "            val fromPath = from.replace('.', '/')\n"
+		                                  "            val toPath = to.replace('.', '/')\n"
+		                                  "            result = result.replace(Regex(\"(?<!org/jetbrains/kotlin/)\" + Regex.escape(fromPath)), toPath)\n"
+		                                  "            result = result.replace(Regex(\"(?<!org\\\\.jetbrains\\\\.kotlin\\\\.)\" + Regex.escape(from)), to)\n"
+		                                  "        }\n"
+		                                  "        return result\n"
+		                                  "    }\n"
+		                                  "\n"
+		                                  "    fun transform(entryName: String, bytes: ByteArray): ByteArray {\n"
+		                                  "        if (!entryName.endsWith(\".class\")) return bytes\n"
+		                                  "        var changed = false\n"
+		                                  "        val classWriter = ClassWriter(0)\n"
+		                                  "        val classVisitor = object : ClassVisitor(Opcodes.ASM5, classWriter) {\n"
+		                                  "            override fun visitAnnotation(desc: String, visible: Boolean): AnnotationVisitor? {\n"
+		                                  "                val visitor = super.visitAnnotation(desc, visible)\n"
+		                                  "                if (desc != \"Lkotlin/Metadata;\" || visitor == null) return visitor\n"
+		                                  "                return object : AnnotationVisitor(Opcodes.ASM5, visitor) {\n"
+		                                  "                    fun relocateValue(value: Any?): Any? {\n"
+		                                  "                        if (value !is String) return value\n"
+		                                  "                        val relocated = relocateString(value)\n"
+		                                  "                        if (relocated != value) changed = true\n"
+		                                  "                        return relocated\n"
+		                                  "                    }\n"
+		                                  "                    override fun visit(name: String?, value: Any?) {\n"
+		                                  "                        super.visit(name, relocateValue(value))\n"
+		                                  "                    }\n"
+		                                  "                    override fun visitArray(name: String?): AnnotationVisitor? {\n"
+		                                  "                        val arrayVisitor = super.visitArray(name) ?: return null\n"
+		                                  "                        if (name == \"d1\") return arrayVisitor\n"
+		                                  "                        return object : AnnotationVisitor(Opcodes.ASM5, arrayVisitor) {\n"
+		                                  "                            override fun visit(name: String?, value: Any?) {\n"
+		                                  "                                super.visit(name, relocateValue(value))\n"
+		                                  "                            }\n"
+		                                  "                        }\n"
+		                                  "                    }\n"
+		                                  "                }\n"
+		                                  "            }\n"
+		                                  "        }\n"
+		                                  "        ClassReader(bytes).accept(classVisitor, 0)\n"
+		                                  "        return if (changed) classWriter.toByteArray() else bytes\n"
+		                                  "    }\n"
+		                                  "\n"
+		                                  "    val inFile = File(args[0])\n"
+		                                  "    val outFile = File(args[1])\n"
+		                                  "    println(\"Relocating Kotlin metadata in $inFile\")\n"
+		                                  "    ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { outJar ->\n"
+		                                  "        JarFile(inFile).use { inJar ->\n"
+		                                  "            for (entry in inJar.entries()) {\n"
+		                                  "                val inBytes = inJar.getInputStream(entry).readBytes()\n"
+		                                  "                val outBytes = transform(entry.name, inBytes)\n"
+		                                  "                val outEntry = ZipEntry(entry.name)\n"
+		                                  "                outEntry.time = entry.time\n"
+		                                  "                outJar.putNextEntry(outEntry)\n"
+		                                  "                outJar.write(outBytes)\n"
+		                                  "                outJar.closeEntry()\n"
+		                                  "            }\n"
+		                                  "        }\n"
+		                                  "    }\n"
+		                                  "    println(\"Output written to $outFile\")\n"
+		                                  "}\n"
+		                                  "\n"
+		                                  "main(args)\n")
+		                                 port)))
+		                            (relocate-jar compiler-jar embeddable-jar)
+		                            (relocate-kotlin-metadata
+		                             embeddable-jar
+		                             metadata-relocated-embeddable-jar)
+		                            (relocate-jar sam-with-receiver-jar
+		                                          relocated-sam-with-receiver-jar)
+		                            (relocate-kotlin-metadata
+		                             relocated-sam-with-receiver-jar
+		                             metadata-relocated-sam-with-receiver-jar)
+		                            (copy-file
+		                             metadata-relocated-embeddable-jar
+		                             (string-append
+		                              lib "/kotlin-compiler-embeddable.jar"))
+		                            (copy-file
+		                             metadata-relocated-sam-with-receiver-jar
+		                             (string-append
+		                              lib "/kotlin-sam-with-receiver-compiler-plugin.jar")))))
+                      (replace 'add-noverify
+                        (lambda _
+                          (setenv "ANT_OPTS" "-noverify -Xmx2048m")))))))
+
+(load "gradle.scm")
+
+(define kotlin-1.1.51
+  (release-package-by-inheriting-kotlin-package kotlin-1.1.2-5
+    "1.1.51" "10yykkkg44vrw360rsj99p7hwyjyx38vl9gj77bsypa2ch014zfi"
+    '("patches/kotlin-1.1.51-remove-k2js.patch")
+    #:set-native-inputs (lambda (inherited-inputs)
+                          (modify-inputs inherited-inputs
+                            (append java-jline-reader
+                                    java-jline-terminal
+                                    java-hawtjni
+                                    java-json-org-20160807
+                                    java-streamex-0.6.2
+                                    java-sonatype-aether-connector-wagon-1.13
+                                    kotlin-gradle-plugin-bootstrap-1.1.3
+                                    gradle-4.2.1)))
+    #:set-phases (lambda (inherited-phases)
+                   ;; The inherited phase embeds native-platform 0.10 as a
+                   ;; package object.  Remove it before wrapping phases, or it
+                   ;; still enters this derivation even if the phase is
+                   ;; replaced later.
+                   `(modify-phases ,(remove-phase-operation
+                                      'prepare-idea-libs-native-platform
+                                      inherited-phases)
+                      (replace 'set-jdk-variables
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (setenv "JDK_16" ,(gexp-input icedtea-7 "jdk"))
+                          (setenv "JDK_17" ,(gexp-input icedtea-7 "jdk"))
+                          (setenv "JDK_18" ,(gexp-input icedtea-8 "jdk"))
+                          (setenv "GRADLE_JAVA_HOME" ,(gexp-input openjdk9 "jdk"))
+                          (setenv "KOTLIN_BOOTSTRAP_MAVEN_REPO"
+                                  (string-append
+                                   (assoc-ref inputs
+                                              "kotlin-gradle-plugin-bootstrap")
+                                   "/lib/m2"))
+                          (setenv "KOTLIN_MAVEN_WAGON_CONNECTOR_JAR"
+                                  (car (find-files
+                                        (assoc-ref inputs
+                                                   "java-sonatype-aether-connector-wagon")
+                                        "aether-connector-wagon-.*\\.jar$")))))
+                      (add-after 'prepare-dependencies 'prepare-1.1.51-dependencies
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (mkdir-p "dependencies/jline3")
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-jline-reader")
+                                    "/share/java/jline-reader.jar")
+                            "dependencies/jline3/jline-reader.jar")
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-jline-terminal")
+                                    "/share/java/jline-terminal.jar")
+                            "dependencies/jline3/jline-terminal.jar")
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-json-org")
+                                    "/share/java/json-org.jar")
+                            "dependencies/json-org.jar")
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-hawtjni")
+                                    "/lib/m2/org/fusesource/hawtjni/"
+                                    "hawtjni-runtime/"
+                                    ,(package-version java-hawtjni)
+                                    "/hawtjni-runtime-"
+                                    ,(package-version java-hawtjni)
+                                    ".jar")
+                            "dependencies/hawtjni-runtime.jar")))
+                      (add-after 'prepare-idea-libs 'prepare-idea-libs-native-platform
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (let ((native-platform-jars
+                                 (find-files (assoc-ref inputs "gradle")
+                                             "native-platform-0\\.14\\.jar$")))
+                            (unless (= 1 (length native-platform-jars))
+                              (throw 'no-or-multiple-jars-found
+                                     "native-platform-0.14.jar"))
+                            (symlink (car native-platform-jars)
+                                     "dependencies/native-platform-uberjar.jar"))))
+                      (add-after 'prepare-idea-core-libs-2 'prepare-1.1.51-idea-core-libs
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-streamex")
+                                    "/share/java/streamex-0.6.2.jar")
+                            "ideaSDK/core/streamex-0.6.2.jar")))
+                      (add-after 'build 'install-compiler-embeddable
+                        (lambda* (#:key outputs #:allow-other-keys)
+                          (let ((lib (string-append (assoc-ref outputs "out")
+                                                    "/lib")))
+                            (mkdir-p lib)
+                            (copy-file
+                             "dist/kotlin-compiler-for-maven.jar"
+                             (string-append
+                              lib "/kotlin-compiler-embeddable.jar"))
+                            (copy-file
+                             "dist/kotlinc/lib/sam-with-receiver-compiler-plugin.jar"
+                             (string-append
+                              lib "/kotlin-sam-with-receiver-compiler-plugin.jar")))))))))
+
+(define gradle-kotlin-dsl-0.12.3
+  (package
+    (name "gradle-kotlin-dsl")
+    (version "0.12.3")
+    (source
+     (origin
+       (method url-fetch)
+       (uri "https://github.com/gradle/kotlin-dsl/archive/refs/tags/v0.12.3.tar.gz")
+       (sha256
+        (base32 "1mhwlqfakm445r6r0bnf1zjnbddgx9dapb3nglvfi7lzwix7vxzp"))
+       (patches '("patches/gradle-kotlin-dsl-0.12.3-unshaded-kotlin-compiler.patch"))
+       (modules '((guix build utils)))
+       (snippet '(begin
+                   (for-each delete-file
+                             (find-files "." ".*\\.(class|jar|zip)$"))
+                   #t))))
+    (build-system ant-build-system)
+    (native-inputs
+     (list gradle-package
+           groovy
+           intellij-annotations-172
+           kotlin-1.1.51))
+    (arguments
+     `(#:jdk ,icedtea-8
+       #:tests? #f
+       #:phases
+       (modify-phases %standard-phases
+         (delete 'configure)
+         (replace 'build
+           (lambda* (#:key inputs #:allow-other-keys)
+             (use-modules (srfi srfi-1)
+                          (srfi srfi-13))
+             (let* ((classes "build/classes")
+                    (generated "build/generated")
+                    (jars "build/jars")
+                    (kotlin-lib (string-append (assoc-ref inputs "kotlin")
+                                               "/lib"))
+                    (compiler-embeddable-jar
+                     (string-append kotlin-lib
+                                    "/kotlin-compiler-embeddable.jar"))
+                    (sam-with-receiver-jar
+                     (string-append
+                      kotlin-lib
+                      "/kotlin-sam-with-receiver-compiler-plugin.jar"))
+                    (kotlin-classpath
+                     (string-join (find-files kotlin-lib "\\.jar$") ":"))
+                    (classpath
+                     (string-join
+                      (append (find-files (assoc-ref inputs "gradle") "\\.jar$")
+                              (find-files (assoc-ref inputs "groovy") "\\.jar$")
+                              (find-files kotlin-lib "\\.jar$")
+                              (find-files (assoc-ref inputs "intellij-annotations")
+                                          "\\.jar$")
+                              (list compiler-embeddable-jar
+                                    sam-with-receiver-jar))
+                      ":"))))
+               (define (compile-kotlin output . source-directories)
+                 (mkdir-p output)
+                 (let ((sources (append-map
+                                 (lambda (directory)
+                                   (find-files directory "\\.kt$"))
+                                 source-directories)))
+                   (apply invoke "java" "-cp" kotlin-classpath
+                          "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+                          "-no-stdlib" "-no-reflect"
+                          "-Xskip-runtime-version-check"
+                          "-Xjsr305=strict"
+                          "-Xcoroutines=enable"
+                          "-cp" classpath
+                          "-d" output
+                          sources)))
+               (define (make-jar jar-name classes-directory)
+                 (invoke "jar" "cf" (string-append jars "/" jar-name)
+                         "-C" classes-directory "."))
+               (define (copy-resources source target)
+                 (when (file-exists? source)
+                   (copy-recursively source target)))
+               (define (write-kotlin-dependency-extensions)
+                 (let ((output (string-append
+                                generated
+                                "/org/gradle/kotlin/dsl/"
+                                "KotlinDependencyExtensions.kt")))
+                   (mkdir-p (dirname output))
+                   (call-with-output-file output
+                     (lambda (port)
+                       (format port
+                               "package org.gradle.kotlin.dsl~%~
+~%~
+import org.gradle.api.artifacts.dsl.DependencyHandler~%~
+import org.gradle.api.artifacts.dsl.RepositoryHandler~%~
+import org.gradle.api.artifacts.repositories.ArtifactRepository~%~
+import org.gradle.plugin.use.PluginDependenciesSpec~%~
+import org.gradle.plugin.use.PluginDependencySpec~%~
+~%~
+val embeddedKotlinVersion = \"1.1.51\"~%~
+~%~
+@Deprecated(\"Will be removed in 1.0\")~%~
+fun RepositoryHandler.gradleScriptKotlin(): ArtifactRepository =~%~
+    maven { it.setUrl(\"https://repo.gradle.org/gradle/repo\") }~%~
+~%~
+fun DependencyHandler.embeddedKotlin(module: String): Any =~%~
+    kotlin(module, embeddedKotlinVersion)~%~
+~%~
+fun DependencyHandler.kotlin(module: String, version: String? = null): Any =~%~
+    \"org.jetbrains.kotlin:kotlin-$module${version?.let { \":$it\" } ?: \"\"}\"~%~
+~%~
+@Deprecated(\"Will be removed in 1.0\", ReplaceWith(\"kotlin(module, version)\"))~%~
+fun DependencyHandler.kotlinModule(module: String, version: String? = null): Any =~%~
+    kotlin(module, version)~%~
+~%~
+fun PluginDependenciesSpec.kotlin(module: String): PluginDependencySpec =~%~
+    id(\"org.jetbrains.kotlin.$module\")~%~
+~%~
+val PluginDependenciesSpec.`embedded-kotlin`: PluginDependencySpec~%~
+    get() = id(\"org.gradle.kotlin.embedded-kotlin\") version \"0.12.0\"~%~
+~%~
+val PluginDependenciesSpec.`kotlin-dsl`: PluginDependencySpec~%~
+    get() = id(\"org.gradle.kotlin.kotlin-dsl\") version \"0.12.0\"~%")))))
+               (mkdir-p jars)
+               (mkdir-p generated)
+               (compile-kotlin (string-append classes "/tooling-models")
+                               "tooling-models/src/main/kotlin")
+               (make-jar "gradle-kotlin-dsl-tooling-models-0.12.3.jar"
+                         (string-append classes "/tooling-models"))
+               (set! classpath
+                     (string-append
+                      classpath
+                      ":build/jars/gradle-kotlin-dsl-tooling-models-0.12.3.jar"))
+               (write-kotlin-dependency-extensions)
+               (compile-kotlin (string-append classes "/provider")
+                               "provider/src/main/kotlin"
+                               generated)
+               (copy-resources "provider/src/main/resources"
+                               (string-append classes "/provider"))
+               (call-with-output-file
+                   (string-append classes
+                                  "/provider/gradle-kotlin-dsl-classpath.properties")
+                 (lambda (port)
+                   (display
+                    (string-append
+                     "projects=\n"
+                     "runtime=gradle-kotlin-dsl-tooling-models-0.12.3.jar,"
+                     "kotlin-stdlib-1.1.51.jar,"
+                     "kotlin-reflect-1.1.51.jar,"
+                     "kotlin-script-runtime-1.1.51.jar,"
+                     "kotlin-compiler-embeddable-1.1.51.jar,"
+                     "kotlin-sam-with-receiver-compiler-plugin-1.1.51.jar,"
+                     "annotations-13.0.jar\n")
+                    port)))
+               (make-jar "gradle-kotlin-dsl-0.12.3.jar"
+                         (string-append classes "/provider"))
+               (set! classpath
+                     (string-append
+                      classpath ":build/jars/gradle-kotlin-dsl-0.12.3.jar"))
+               (compile-kotlin (string-append classes "/tooling-builders")
+                               "tooling-builders/src/main/kotlin")
+               (copy-resources "tooling-builders/src/main/resources"
+                               (string-append classes "/tooling-builders"))
+               (call-with-output-file
+                   (string-append
+                    classes
+                    "/tooling-builders/"
+                    "gradle-kotlin-dsl-tooling-builders-classpath.properties")
+                 (lambda (port)
+                   (display
+                    (string-append "projects=gradle-kotlin-dsl\n"
+                                   "runtime=gradle-kotlin-dsl-tooling-models-0.12.3.jar\n")
+                    port)))
+               (make-jar "gradle-kotlin-dsl-tooling-builders-0.12.3.jar"
+                         (string-append classes "/tooling-builders"))
+               (call-with-output-file
+                   (string-append
+                    classes
+                    "/tooling-models/"
+                    "gradle-kotlin-dsl-tooling-models-classpath.properties")
+                 (lambda (port)
+                   (display "projects=\nruntime=\n" port)))
+               (make-jar "gradle-kotlin-dsl-tooling-models-0.12.3.jar"
+                         (string-append classes "/tooling-models"))))
+         (replace 'install
+           (lambda* (#:key outputs #:allow-other-keys)
+             (let ((lib (string-append (assoc-ref outputs "out") "/lib")))
+               (mkdir-p lib)
+               (for-each
+                (lambda (jar)
+                  (copy-file (string-append "build/jars/" jar)
+                             (string-append lib "/" jar)))
+                '("gradle-kotlin-dsl-0.12.3.jar"
+                  "gradle-kotlin-dsl-tooling-builders-0.12.3.jar"
+                  "gradle-kotlin-dsl-tooling-models-0.12.3.jar")))))
+         (delete 'generate-jar-indices)
+         (delete 'reorder-jar-content)
+         (delete 'strip-jar-timestamps))))
+    (home-page "https://github.com/gradle/kotlin-dsl")
+    (synopsis "Gradle Kotlin DSL runtime")
+    (description
+     "This package builds the Gradle Kotlin DSL runtime modules from source.")
+    (license license:asl2.0)))
+
+(define gradle-package-with-kotlin-dsl
+  (package
+    (inherit gradle-package)
+    (name "gradle-with-kotlin-dsl")
+    (source #f)
+    (build-system trivial-build-system)
+    (native-inputs
+     (list gradle-package
+           gradle-kotlin-dsl-0.12.3
+           intellij-annotations-172
+           kotlin-1.1.51))
+    (arguments
+     `(#:modules ((guix build utils))
+       #:builder
+       (begin
+         (use-modules (guix build utils))
+         (let* ((out (assoc-ref %outputs "out"))
+                (gradle (assoc-ref %build-inputs "gradle"))
+                (gradle-kotlin-dsl
+                 (assoc-ref %build-inputs "gradle-kotlin-dsl"))
+                (kotlin (assoc-ref %build-inputs "kotlin"))
+                (annotations (assoc-ref %build-inputs
+                                        "intellij-annotations"))
+                (lib (string-append out "/lib")))
+           (copy-recursively gradle out)
+           (for-each
+            (lambda (jar)
+              (copy-file (string-append gradle-kotlin-dsl "/lib/" jar)
+                         (string-append lib "/" jar)))
+            '("gradle-kotlin-dsl-0.12.3.jar"
+              "gradle-kotlin-dsl-tooling-builders-0.12.3.jar"
+              "gradle-kotlin-dsl-tooling-models-0.12.3.jar"))
+           (copy-file (string-append kotlin "/lib/kotlin-stdlib.jar")
+                      (string-append lib "/kotlin-stdlib-1.1.51.jar"))
+           (copy-file (string-append kotlin "/lib/kotlin-reflect.jar")
+                      (string-append lib "/kotlin-reflect-1.1.51.jar"))
+           (copy-file (string-append kotlin "/lib/kotlin-script-runtime.jar")
+                      (string-append lib "/kotlin-script-runtime-1.1.51.jar"))
+           (copy-file (string-append
+                       kotlin "/lib/kotlin-compiler-embeddable.jar")
+                      (string-append
+                       lib "/kotlin-compiler-embeddable-1.1.51.jar"))
+           (copy-file (string-append
+                       kotlin
+                       "/lib/kotlin-sam-with-receiver-compiler-plugin.jar")
+                      (string-append
+                       lib
+                       "/kotlin-sam-with-receiver-compiler-plugin-1.1.51.jar"))
+           (copy-file (string-append annotations
+                                     "/share/java/intellij-annotations.jar")
+                      (string-append lib "/annotations-13.0.jar"))))))
+    (home-page (package-home-page gradle-package))
+    (synopsis "Gradle with Kotlin DSL support")
+    (description
+     "This package adds source-built Gradle Kotlin DSL runtime modules to the
+bootstrapped Gradle distribution.")))
+
+(define kotlin-1.1.60
+  (release-package-by-inheriting-kotlin-package kotlin-1.1.51
+    "1.1.60" "0il3b3bh24cvj06ajarlxi67x622zlhs3aw3d0x5sjiixasj6lh1"
+    '("patches/kotlin-1.1.51-remove-k2js.patch")
+    #:set-native-inputs (lambda (inherited-inputs)
+                          (modify-inputs inherited-inputs
+                            (replace "gradle" gradle-package-with-kotlin-dsl)
+                            (append java-javaslang-2.0.6)))
+    #:set-phases (lambda (inherited-phases)
+                   `(modify-phases ,inherited-phases
+                      (add-after 'prepare-1.1.51-dependencies 'prepare-1.1.60-dependencies
+                        (lambda* (#:key inputs #:allow-other-keys)
+                          (symlink (string-append
+                                    (assoc-ref inputs "java-javaslang")
+                                    "/share/java/javaslang-2.0.6.jar")
+                            "dependencies/javaslang-2.0.6.jar")))))))
+
+kotlin-1.1.60

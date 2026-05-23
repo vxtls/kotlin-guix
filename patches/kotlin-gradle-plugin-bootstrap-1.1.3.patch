@@ -1,0 +1,2098 @@
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/compilerRunner/GradleKotlinCompilerRunner.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/compilerRunner/GradleKotlinCompilerRunner.kt
+index 69b112a..caa5d7b 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/compilerRunner/GradleKotlinCompilerRunner.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/compilerRunner/GradleKotlinCompilerRunner.kt
+@@ -28,11 +28,9 @@ import org.jetbrains.kotlin.cli.common.messages.CompilerMessageLocation
+ import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
+ import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+ import org.jetbrains.kotlin.cli.common.messages.MessageRenderer
+-import org.jetbrains.kotlin.com.intellij.openapi.util.io.FileUtil
++import com.intellij.openapi.util.io.FileUtil
+ import org.jetbrains.kotlin.config.Services
+ import org.jetbrains.kotlin.daemon.client.CompileServiceSession
+-import org.jetbrains.kotlin.daemon.client.DaemonReportingTargets
+-import org.jetbrains.kotlin.daemon.client.launchProcessWithFallback
+ import org.jetbrains.kotlin.daemon.common.*
+ import org.jetbrains.kotlin.gradle.plugin.ParentLastURLClassLoader
+ import org.jetbrains.kotlin.gradle.plugin.kotlinDebug
+@@ -55,33 +53,6 @@ const val COULD_NOT_CONNECT_TO_DAEMON_MESSAGE = "Could not connect to Kotlin com
+ internal class GradleCompilerRunner(private val project: Project) : KotlinCompilerRunner<GradleCompilerEnvironment>() {
+     override val log = GradleKotlinLogger(project.logger)
+ 
+-    // used only for process launching so far, but implements unused proper contract
+-    private val loggingMessageCollector: MessageCollector by lazy {
+-        object : MessageCollector {
+-            private var hasErrors = false
+-            private val messageRenderer = MessageRenderer.PLAIN_FULL_PATHS
+-
+-            override fun clear() {
+-                hasErrors = false
+-            }
+-
+-            override fun hasErrors(): Boolean = hasErrors
+-
+-            override fun report(severity: CompilerMessageSeverity, message: String, location: CompilerMessageLocation?) {
+-                val locMessage = messageRenderer.render(severity, message, location)
+-                when (severity) {
+-                    CompilerMessageSeverity.EXCEPTION -> log.error(locMessage)
+-                    CompilerMessageSeverity.ERROR,
+-                    CompilerMessageSeverity.STRONG_WARNING,
+-                    CompilerMessageSeverity.WARNING,
+-                    CompilerMessageSeverity.INFO -> log.info(locMessage)
+-                    CompilerMessageSeverity.LOGGING -> log.debug(locMessage)
+-                    CompilerMessageSeverity.OUTPUT -> {
+-                    }
+-                }
+-            }
+-        }
+-    }
+ 
+     fun runJvmCompiler(
+             sourcesToCompile: List<File>,
+@@ -139,8 +110,7 @@ internal class GradleCompilerRunner(private val project: Project) : KotlinCompil
+             }
+         }
+ 
+-        val isGradleDaemonUsed = System.getProperty("org.gradle.daemon")?.let(String::toBoolean)
+-        return if (executionStrategy == IN_PROCESS_EXECUTION_STRATEGY || isGradleDaemonUsed == false) {
++        return if (executionStrategy == IN_PROCESS_EXECUTION_STRATEGY) {
+             compileInProcess(argsArray, compilerClassName, environment)
+         }
+         else {
+@@ -289,7 +260,11 @@ internal class GradleCompilerRunner(private val project: Project) : KotlinCompil
+-        val javaBin = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java"
++        val compilerJavaHome = System.getenv("KOTLIN_COMPILER_JAVA_HOME")
++                ?: System.getProperty("kotlin.compiler.java.home")
++                ?: System.getProperty("java.home")
++        val javaBin = compilerJavaHome + File.separator + "bin" + File.separator + "java"
+         val classpathString = environment.compilerClasspath.map {it.absolutePath}.joinToString(separator = File.pathSeparator)
+         val builder = ProcessBuilder(javaBin, "-cp", classpathString, compilerClassName, *argsArray)
+-        val process = launchProcessWithFallback(builder, DaemonReportingTargets(messageCollector = loggingMessageCollector))
++        val processLauncher = Native.get(ProcessLauncher::class.java)
++        val process = processLauncher.start(builder)
+ 
+         // important to read inputStream, otherwise the process may hang on some systems
+         val readErrThread = thread {
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptions.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptions.kt
+index 27a97dc..c4c0b14 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptions.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptions.kt
+@@ -8,7 +8,6 @@ interface KotlinJsOptions  : org.jetbrains.kotlin.gradle.dsl.KotlinCommonOptions
+      * Disable internal declaration export
+      * Default value: false
+      */
+-     var friendModulesDisabled: kotlin.Boolean
+ 
+     /**
+      * Whether a main function should be called
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptionsBase.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptionsBase.kt
+index c7421bf..7678002 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptionsBase.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/dsl/KotlinJsOptionsBase.kt
+@@ -24,11 +24,6 @@ internal abstract class KotlinJsOptionsBase : org.jetbrains.kotlin.gradle.dsl.Ko
+         get() = verboseField ?: false
+         set(value) { verboseField = value }
+ 
+-    private var friendModulesDisabledField: kotlin.Boolean? = null
+-    override var friendModulesDisabled: kotlin.Boolean
+-        get() = friendModulesDisabledField ?: false
+-        set(value) { friendModulesDisabledField = value }
+-
+     private var mainField: kotlin.String? = null
+     override var main: kotlin.String
+         get() = mainField ?: "call"
+@@ -74,7 +69,6 @@ internal abstract class KotlinJsOptionsBase : org.jetbrains.kotlin.gradle.dsl.Ko
+         languageVersionField?.let { args.languageVersion = it }
+         suppressWarningsField?.let { args.suppressWarnings = it }
+         verboseField?.let { args.verbose = it }
+-        friendModulesDisabledField?.let { args.friendModulesDisabled = it }
+         mainField?.let { args.main = it }
+         metaInfoField?.let { args.metaInfo = it }
+         moduleKindField?.let { args.moduleKind = it }
+@@ -91,7 +85,6 @@ internal fun org.jetbrains.kotlin.cli.common.arguments.K2JSCompilerArguments.fil
+     languageVersion = null
+     suppressWarnings = false
+     verbose = false
+-    friendModulesDisabled = false
+     main = "call"
+     metaInfo = true
+     moduleKind = "plain"
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AndroidSubplugin.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AndroidSubplugin.kt
+deleted file mode 100644
+index c89997c..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AndroidSubplugin.kt
++++ /dev/null
+@@ -1,109 +0,0 @@
+-/*
+- * Copyright 2010-2016 JetBrains s.r.o.
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- * http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-package org.jetbrains.kotlin.gradle.internal
+-
+-import com.android.build.gradle.BaseExtension
+-import com.android.build.gradle.api.AndroidSourceSet
+-import org.gradle.api.Plugin
+-import org.gradle.api.Project
+-import org.gradle.api.UnknownDomainObjectException
+-import org.gradle.api.tasks.SourceSet
+-import org.gradle.api.tasks.compile.AbstractCompile
+-import org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin
+-import org.jetbrains.kotlin.gradle.plugin.SubpluginOption
+-import org.jetbrains.kotlin.gradle.plugin.android.AndroidGradleWrapper
+-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+-import org.w3c.dom.Document
+-import java.io.File
+-import javax.xml.parsers.DocumentBuilderFactory
+-
+-// Use apply plugin: 'kotlin-android-extensions' to enable Android Extensions in an Android project.
+-// Just a marker plugin.
+-class AndroidExtensionsSubpluginIndicator : Plugin<Project> {
+-    override fun apply(target: Project?) {}
+-}
+-
+-class AndroidSubplugin : KotlinGradleSubplugin<KotlinCompile> {
+-    override fun isApplicable(project: Project, task: KotlinCompile): Boolean {
+-        try {
+-            project.extensions.getByName("android") as? BaseExtension ?: return false
+-        } catch (e: UnknownDomainObjectException) {
+-            return false
+-        }
+-        if (project.plugins.findPlugin(AndroidExtensionsSubpluginIndicator::class.java) == null) {
+-            return false
+-        }
+-        return true
+-    }
+-
+-    override fun apply(
+-            project: Project,
+-            kotlinCompile: KotlinCompile,
+-            javaCompile: AbstractCompile, 
+-            variantData: Any?, 
+-            javaSourceSet: SourceSet?
+-    ): List<SubpluginOption> {
+-        val androidExtension = project.extensions.getByName("android") as? BaseExtension ?: return emptyList()
+-        val sourceSets = androidExtension.sourceSets
+-
+-        val pluginOptions = arrayListOf<SubpluginOption>()
+-
+-        val mainSourceSet = sourceSets.getByName("main")
+-        val manifestFile = mainSourceSet.manifest.srcFile
+-        val applicationPackage = getApplicationPackageFromManifest(manifestFile) ?: run {
+-            project.logger.warn(
+-                    "Application package name is not present in the manifest file (${manifestFile.absolutePath})")
+-            ""
+-        }
+-        pluginOptions += SubpluginOption("package", applicationPackage)
+-
+-        fun addVariant(sourceSet: AndroidSourceSet) {
+-            pluginOptions += SubpluginOption("variant", sourceSet.name + ';' +
+-                    sourceSet.res.srcDirs.joinToString(";") { it.absolutePath })
+-        }
+-
+-        addVariant(mainSourceSet)
+-
+-        val flavorSourceSets = AndroidGradleWrapper.getProductFlavorsSourceSets(androidExtension).filterNotNull()
+-        for (sourceSet in flavorSourceSets) {
+-            addVariant(sourceSet)
+-        }
+-
+-        return pluginOptions
+-    }
+-
+-    private fun getApplicationPackageFromManifest(manifestFile: File): String? {
+-        try {
+-            return manifestFile.parseXml().documentElement.getAttribute("package")
+-        }
+-        catch (e: Exception) {
+-            return null
+-        }
+-    }
+-
+-    override fun getCompilerPluginId() = "org.jetbrains.kotlin.android"
+-
+-    override fun getGroupName() = "org.jetbrains.kotlin"
+-
+-    override fun getArtifactName() = "kotlin-android-extensions"
+-
+-    fun File.parseXml(): Document {
+-        val factory = DocumentBuilderFactory.newInstance()
+-        val builder = factory.newDocumentBuilder()
+-        return builder.parse(this)
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AnnotationProcessingManager.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AnnotationProcessingManager.kt
+deleted file mode 100644
+index 6189632..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AnnotationProcessingManager.kt
++++ /dev/null
+@@ -1,414 +0,0 @@
+-/*
+- * Copyright 2010-2016 JetBrains s.r.o.
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- * http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-package org.jetbrains.kotlin.gradle.internal
+-
+-import com.android.build.gradle.BaseExtension
+-import org.gradle.api.Project
+-import org.gradle.api.UnknownDomainObjectException
+-import org.gradle.api.file.FileCollection
+-import org.gradle.api.tasks.compile.AbstractCompile
+-import org.gradle.api.tasks.compile.JavaCompile
+-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
+-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
+-import org.jetbrains.kotlin.com.intellij.lang.Language
+-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
+-import org.jetbrains.kotlin.com.intellij.psi.PsiFileFactory
+-import org.jetbrains.kotlin.com.intellij.psi.PsiJavaFile
+-import org.jetbrains.kotlin.com.intellij.psi.impl.PsiFileFactoryImpl
+-import org.jetbrains.kotlin.config.CompilerConfiguration
+-import org.jetbrains.kotlin.gradle.dsl.KotlinJvmOptionsImpl
+-import org.jetbrains.kotlin.gradle.plugin.*
+-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+-import org.jetbrains.kotlin.gradle.tasks.KotlinTasksProvider
+-import org.jetbrains.kotlin.gradle.tasks.kapt.generateAnnotationProcessorWrapper
+-import org.jetbrains.kotlin.gradle.tasks.kapt.generateKotlinAptAnnotation
+-import java.io.File
+-import java.io.IOException
+-import java.util.zip.ZipFile
+-
+-internal fun Project.initKapt(
+-        kotlinTask: KotlinCompile,
+-        javaTask: JavaCompile,
+-        kaptManager: AnnotationProcessingManager,
+-        variantName: String,
+-        kotlinOptions: KotlinJvmOptionsImpl?,
+-        subpluginEnvironment: SubpluginEnvironment,
+-        tasksProvider: KotlinTasksProvider
+-): KotlinCompile? {
+-    val kaptExtension = extensions.getByType(KaptExtension::class.java)
+-    val kotlinAfterJavaTask: KotlinCompile?
+-
+-    fun warnUnsupportedKapt1Option(optionName: String) {
+-        kotlinTask.logger.kotlinWarn("'$optionName' option is not supported by this kapt implementation. " +
+-                "Please add the \"apply plugin: 'kotlin-kapt\" line to your build script to enable it.")
+-    }
+-
+-    if (kaptExtension.processors.isNotEmpty()) warnUnsupportedKapt1Option("processors")
+-    if (kaptExtension.correctErrorTypes) warnUnsupportedKapt1Option("correctErrorTypes")
+-
+-    if (kaptExtension.generateStubs) {
+-        kotlinAfterJavaTask = createKotlinAfterJavaTask(javaTask, kotlinTask, kotlinOptions, tasksProvider)
+-
+-        kotlinTask.logger.kotlinDebug("kapt: Using class file stubs")
+-
+-        val stubsDir = File(buildDir, "tmp/kapt/$variantName/classFileStubs").apply { mkdirs() }
+-        kotlinAfterJavaTask.destinationDir = kotlinTask.destinationDir
+-        kotlinTask.destinationDir = stubsDir
+-        kotlinTask.kaptOptions.generateStubs = true
+-
+-        kotlinAfterJavaTask.source(kaptManager.generatedKotlinSourceDir)
+-        kotlinAfterJavaTask.source(kaptManager.aptOutputDir)
+-        subpluginEnvironment.addSubpluginOptions(this, kotlinAfterJavaTask, javaTask, null, null)
+-
+-        javaTask.doLast {
+-            moveGeneratedJavaFilesToCorrespondingDirectories(kaptManager.aptOutputDir)
+-        }
+-    } else {
+-        kotlinAfterJavaTask = null
+-        kotlinTask.logger.kotlinDebug("kapt: Class file stubs are not used")
+-    }
+-
+-    javaTask.appendClasspathDynamically(kaptManager.wrappersDirectory)
+-    javaTask.source(kaptManager.hackAnnotationDir)
+-
+-    kotlinTask.kaptOptions.supportInheritedAnnotations = kaptExtension.inheritedAnnotations
+-
+-    kotlinTask.doFirst {
+-        kaptManager.generateJavaHackFile()
+-    }
+-
+-    javaTask.doFirst {
+-        kaptManager.setupKapt()
+-        kaptManager.generateJavaHackFile()
+-        kotlinAfterJavaTask?.source(kaptManager.generatedKotlinSourceDir)
+-    }
+-
+-    javaTask.doLast {
+-        kaptManager.afterJavaCompile()
+-    }
+-
+-    kotlinTask.kaptOptions.annotationsFile = kaptManager.getAnnotationFile()
+-    return kotlinAfterJavaTask
+-}
+-
+-private fun Project.createKotlinAfterJavaTask(
+-        javaTask: AbstractCompile,
+-        kotlinTask: KotlinCompile,
+-        kotlinOptions: KotlinJvmOptionsImpl?,
+-        tasksProvider: KotlinTasksProvider
+-): KotlinCompile {
+-    val kotlinAfterJavaTask = with (tasksProvider.createKotlinJVMTask(this, kotlinTask.name + KOTLIN_AFTER_JAVA_TASK_SUFFIX, kotlinTask.sourceSetName)) {
+-        mapClasspath { kotlinTask.classpath }
+-        this
+-    }
+-
+-    kotlinAfterJavaTask.dependsOn(javaTask)
+-    javaTask.finalizedByIfNotFailed(kotlinAfterJavaTask)
+-    kotlinAfterJavaTask.parentKotlinOptionsImpl = kotlinOptions
+-    return kotlinAfterJavaTask
+-}
+-
+-class AnnotationProcessingManager(
+-        task: AbstractCompile,
+-        private val javaTask: JavaCompile,
+-        private val taskQualifier: String,
+-        private val aptFiles: Set<File>,
+-        val aptOutputDir: File,
+-        private val aptWorkingDir: File,
+-        private val androidVariant: Any? = null) {
+-
+-    private val project = task.project
+-    val wrappersDirectory = File(aptWorkingDir, "wrappers")
+-    val hackAnnotationDir = File(aptWorkingDir, "java_src")
+-
+-    private var originalJavaCompilerArgs: List<String>? = null
+-    private var originalProcessorPath: FileCollection? = null
+-
+-    private companion object {
+-        val JAVA_FQNAME_PATTERN = "^([\\p{L}_$][\\p{L}\\p{N}_$]*\\.)*[\\p{L}_$][\\p{L}\\p{N}_$]*$".toRegex()
+-        val GEN_ANNOTATION = "__gen/annotation"
+-
+-        private val ANDROID_APT_PLUGIN_ID = "com.neenbedankt.android-apt"
+-    }
+-
+-    fun getAnnotationFile(): File {
+-        if (!aptWorkingDir.exists()) aptWorkingDir.mkdirs()
+-        return File(wrappersDirectory, "annotations.$taskQualifier.txt")
+-    }
+-
+-    val generatedKotlinSourceDir: File
+-        get() {
+-            val kotlinGeneratedDir = File(aptWorkingDir, "kotlinGenerated")
+-            if (!kotlinGeneratedDir.exists()) kotlinGeneratedDir.mkdirs()
+-            return kotlinGeneratedDir
+-        }
+-
+-    val kaptProcessorPath get() = setOf(wrappersDirectory) + aptFiles + javaTask.classpath
+-
+-    fun setupKapt() {
+-        originalJavaCompilerArgs = javaTask.options.compilerArgs
+-
+-        if (aptFiles.isEmpty()) return
+-
+-        if (project.plugins.findPlugin(ANDROID_APT_PLUGIN_ID) != null) {
+-            project.logger.warn("Please do not use `$ANDROID_APT_PLUGIN_ID` with kapt.")
+-        }
+-
+-        val annotationProcessorFqNames = lookupAnnotationProcessors(aptFiles)
+-
+-        generateAnnotationProcessorStubs(javaTask, annotationProcessorFqNames, wrappersDirectory)
+-
+-        setProcessorPathInJavaTask()
+-
+-        if (aptOutputDir.exists()) {
+-            aptOutputDir.deleteRecursively()
+-        }
+-        addGeneratedSourcesOutputToCompilerArgs(javaTask, aptOutputDir)
+-
+-        appendAnnotationsArguments()
+-        appendAdditionalComplerArgs()
+-    }
+-
+-    fun afterJavaCompile() {
+-        val generatedFile = File(javaTask.destinationDir, "$GEN_ANNOTATION/Cl.class")
+-        if (generatedFile.exists()) {
+-            generatedFile.delete()
+-        } else {
+-            project.logger.kotlinDebug("kapt: Java file stub was not found at $generatedFile")
+-        }
+-        javaTask.options.compilerArgs = originalJavaCompilerArgs
+-        tryRevertProcessorPathProperty()
+-    }
+-
+-    fun generateJavaHackFile() {
+-        val javaHackPackageDir = File(hackAnnotationDir, GEN_ANNOTATION)
+-        val javaHackClFile = File(javaHackPackageDir, "Cl.java")
+-
+-        if (!javaHackClFile.exists()) {
+-            javaHackClFile.parentFile.mkdirs()
+-            javaHackClFile.writeText("package __gen.annotation;\n" +
+-                                     "class Cl { @__gen.KotlinAptAnnotation boolean v; }")
+-        }
+-    }
+-
+-    private fun appendAnnotationsArguments() {
+-        javaTask.modifyCompilerArguments { list ->
+-            list.add("-Akapt.annotations=" + getAnnotationFile())
+-            list.add("-Akapt.kotlin.generated=" + generatedKotlinSourceDir)
+-        }
+-    }
+-
+-    private fun appendAdditionalComplerArgs() {
+-        val kaptExtension = project.extensions.getByType(KaptExtension::class.java)
+-        val args = kaptExtension.getAdditionalArgumentsForJavac(project, androidVariant, getAndroidExtension())
+-        if (args.isEmpty()) return
+-
+-        javaTask.modifyCompilerArguments { list ->
+-            list.addAll(args)
+-        }
+-    }
+-
+-    private fun generateAnnotationProcessorStubs(javaTask: JavaCompile, processorFqNames: Set<String>, outputDir: File) {
+-        val aptAnnotationFile = generateKotlinAptAnnotation(outputDir)
+-        project.logger.kotlinDebug("kapt: Stub annotation generated: $aptAnnotationFile")
+-
+-        val stubOutputPackageDir = File(outputDir, "__gen")
+-        stubOutputPackageDir.mkdirs()
+-
+-        for (processorFqName in processorFqNames) {
+-            val wrapperFile = generateAnnotationProcessorWrapper(
+-                    processorFqName,
+-                    "__gen",
+-                    stubOutputPackageDir,
+-                    getProcessorStubClassName(processorFqName),
+-                    taskQualifier)
+-
+-            project.logger.kotlinDebug("kapt: Wrapper for $processorFqName generated: $wrapperFile")
+-        }
+-
+-        val annotationProcessorWrapperFqNames = processorFqNames
+-                .map { fqName -> "__gen." + getProcessorStubClassName(fqName) }
+-                .joinToString(",")
+-
+-        addWrappersToCompilerArgs(javaTask, annotationProcessorWrapperFqNames)
+-    }
+-
+-    private fun addWrappersToCompilerArgs(javaTask: JavaCompile, wrapperFqNames: String) {
+-        javaTask.addCompilerArgument("-processor") { prevValue ->
+-            if (prevValue != null) "$prevValue,$wrapperFqNames" else wrapperFqNames
+-        }
+-    }
+-
+-    private fun getAndroidExtension(): BaseExtension? {
+-        try {
+-            return project.extensions.getByName("android") as BaseExtension
+-        } catch (e: UnknownDomainObjectException) {
+-            return null
+-        }
+-    }
+-
+-    private fun addGeneratedSourcesOutputToCompilerArgs(javaTask: JavaCompile, outputDir: File) {
+-        outputDir.mkdirs()
+-
+-        javaTask.addCompilerArgument("-s") { prevValue ->
+-            if (prevValue != null)
+-                javaTask.logger.warn("Destination for generated sources was modified by kapt. Previous value = $prevValue")
+-            outputDir.absolutePath
+-        }
+-    }
+-
+-    private fun setProcessorPathInJavaTask() {
+-        val path = kaptProcessorPath
+-
+-        // If processor path property is supported, set it, otherwise set compiler argument:
+-        val couldSetProperty = tryAppendProcessorPathProperty(path)
+-
+-        if (!couldSetProperty) {
+-            javaTask.addCompilerArgument("-processorpath") { prevValue ->
+-                if (prevValue != null)
+-                    javaTask.logger.warn("Processor path was modified by kapt. Previous value = $prevValue")
+-                path.joinToString(postfix = prevValue?.let { File.pathSeparator + it }.orEmpty(),
+-                                  separator = File.pathSeparator)
+-            }
+-        }
+-    }
+-
+-    private fun tryAppendProcessorPathProperty(path: Iterable<File>): Boolean = try {
+-        val optionsClass = javaTask.options.javaClass
+-        val getPath = optionsClass.getMethod("getAnnotationProcessorPath")
+-        val setPath = optionsClass.getMethod("setAnnotationProcessorPath", FileCollection::class.java)
+-
+-        originalProcessorPath = getPath(javaTask.options) as? FileCollection
+-
+-        if (originalProcessorPath != null)
+-            javaTask.logger.warn("Processor path was modified by kapt. Previous value = $originalProcessorPath")
+-
+-        val newPath = javaTask.project.files(path + (originalProcessorPath ?: emptyList()))
+-        setPath(javaTask.options, newPath)
+-        true
+-    } catch (_: NoSuchMethodException) {
+-        false
+-    }
+-
+-    private fun tryRevertProcessorPathProperty() {
+-        try {
+-            val optionsClass = javaTask.options.javaClass
+-            val setPath = optionsClass.getMethod("setAnnotationProcessorPath", FileCollection::class.java)
+-
+-            setPath(javaTask.options, originalProcessorPath)
+-        } catch (_: NoSuchMethodException) {
+-        }
+-    }
+-
+-    private fun getProcessorStubClassName(processorFqName: String): String {
+-        return "AnnotationProcessorWrapper_${taskQualifier}_${processorFqName.replace('.', '_')}"
+-    }
+-
+-    private inline fun JavaCompile.addCompilerArgument(name: String, value: (String?) -> String) {
+-        modifyCompilerArguments { args ->
+-            val argIndex = args.indexOfFirst { name == it }
+-
+-            if (argIndex >= 0 && args.size > (argIndex + 1)) {
+-                args[argIndex + 1] = value(args[argIndex + 1])
+-            }
+-            else {
+-                args.add(name)
+-                args.add(value(null))
+-            }
+-        }
+-    }
+-
+-    private inline fun JavaCompile.modifyCompilerArguments(modifier: (MutableList<String>) -> Unit) {
+-        val compilerArgs: List<Any> = this.options.compilerArgs
+-        val newCompilerArgs = compilerArgs.mapTo(arrayListOf<String>(), Any::toString)
+-        modifier(newCompilerArgs)
+-        options.compilerArgs = newCompilerArgs
+-    }
+-
+-    private fun lookupAnnotationProcessors(files: Set<File>): Set<String> {
+-        fun withZipFile(file: File, job: (ZipFile) -> Unit) {
+-            var zipFile: ZipFile? = null
+-            try {
+-                zipFile = ZipFile(file)
+-                job(zipFile)
+-            }
+-            catch (e: IOException) {
+-                // Do nothing (do not continue to search for annotation processors on error)
+-            }
+-            catch (e: IllegalStateException) {
+-                // ZipFile was already closed for some reason
+-            }
+-            finally {
+-                try {
+-                    zipFile?.close()
+-                }
+-                catch (e: IOException) {}
+-            }
+-        }
+-
+-        val annotationProcessors = hashSetOf<String>()
+-
+-        fun processLines(lines: Sequence<String>) {
+-            for (line in lines) {
+-                if (line.isBlank() || !JAVA_FQNAME_PATTERN.matches(line)) continue
+-                annotationProcessors.add(line)
+-            }
+-        }
+-
+-        for (file in files) {
+-            withZipFile(file) { zipFile ->
+-                val entry = zipFile.getEntry("META-INF/services/javax.annotation.processing.Processor")
+-                if (entry != null) {
+-                    zipFile.getInputStream(entry).reader().useLines(::processLines)
+-                }
+-            }
+-        }
+-
+-        project.logger.kotlinDebug("kapt: Discovered annotation processors: ${annotationProcessors.joinToString()}")
+-        return annotationProcessors
+-    }
+-}
+-
+-// Java files can be generated anywhere, but
+-// Kotlin searches for java fq-name only in directory corresponding to package.
+-// Previously this worked because generated files were added to classpath.
+-// However in that case incremental compilation worked unreliable with generated files.
+-// The solution is to post-process generated java files and move them to corresponding packages
+-fun moveGeneratedJavaFilesToCorrespondingDirectories(generatedJavaSourceRoot: File) {
+-    val javaFiles = generatedJavaSourceRoot.walk().filter { it.extension.equals("java", ignoreCase = true) }.toList()
+-
+-    if (javaFiles.isEmpty()) return
+-
+-    val rootDisposable = Disposer.newDisposable()
+-    val configuration = CompilerConfiguration()
+-    val environment = KotlinCoreEnvironment.createForProduction(rootDisposable, configuration, EnvironmentConfigFiles.JVM_CONFIG_FILES)
+-    val project = environment.project
+-    val psiFileFactory = PsiFileFactory.getInstance(project) as PsiFileFactoryImpl
+-
+-    for (javaFile in javaFiles) {
+-        val psiFile = psiFileFactory.createFileFromText(javaFile.nameWithoutExtension, Language.findLanguageByID("JAVA")!!, javaFile.readText())
+-        val packageName = (psiFile as? PsiJavaFile)?.packageName ?: continue
+-        val expectedDir = File(generatedJavaSourceRoot, packageName.replace('.', '/'))
+-        val expectedFile = File(expectedDir, javaFile.name)
+-
+-        if (javaFile != expectedFile) {
+-            expectedFile.parentFile.mkdirs()
+-            javaFile.copyTo(expectedFile, overwrite = true)
+-            javaFile.delete()
+-        }
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/Kapt3KotlinGradleSubplugin.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/Kapt3KotlinGradleSubplugin.kt
+deleted file mode 100644
+index 9414e58..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/Kapt3KotlinGradleSubplugin.kt
++++ /dev/null
+@@ -1,344 +0,0 @@
+-/*
+- * Copyright 2010-2016 JetBrains s.r.o.
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- * http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-package org.jetbrains.kotlin.gradle.internal
+-
+-import com.android.build.gradle.BaseExtension
+-import com.android.build.gradle.api.AndroidSourceSet
+-import com.android.builder.model.SourceProvider
+-import org.gradle.api.Plugin
+-import org.gradle.api.Project
+-import org.gradle.api.artifacts.Configuration
+-import org.gradle.api.tasks.SourceSet
+-import org.gradle.api.tasks.compile.AbstractCompile
+-import org.gradle.api.tasks.compile.JavaCompile
+-import org.jetbrains.kotlin.gradle.plugin.*
+-import org.jetbrains.kotlin.gradle.tasks.CompilerPluginOptions
+-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+-import java.io.ByteArrayOutputStream
+-import java.io.File
+-import java.io.ObjectOutputStream
+-import javax.xml.bind.DatatypeConverter.printBase64Binary
+-
+-// apply plugin: 'kotlin-kapt'
+-class Kapt3GradleSubplugin : Plugin<Project> {
+-    companion object {
+-        fun isEnabled(project: Project) = project.plugins.findPlugin(Kapt3GradleSubplugin::class.java) != null
+-    }
+-
+-    override fun apply(project: Project) {}
+-}
+-
+-abstract class KaptVariantData<T>(val variantData: T) {
+-    abstract val name: String
+-    abstract val sourceProviders: Iterable<SourceProvider>
+-    abstract fun addJavaSourceFoldersToModel(generatedFilesDir: File)
+-    abstract val annotationProcessorOptions: Map<String, String>?
+-    abstract fun registerGeneratedJavaSource(
+-            project: Project,
+-            kaptTask: KaptTask,
+-            javaTask: AbstractCompile)
+-}
+-
+-// Subplugin for the Kotlin Gradle plugin
+-class Kapt3KotlinGradleSubplugin : KotlinGradleSubplugin<KotlinCompile> {
+-    companion object {
+-        private val VERBOSE_OPTION_NAME = "kapt.verbose"
+-
+-        val MAIN_KAPT_CONFIGURATION_NAME = "kapt"
+-
+-        fun getKaptConfigurationName(sourceSetName: String): String {
+-            return if (sourceSetName != "main")
+-                "$MAIN_KAPT_CONFIGURATION_NAME${sourceSetName.capitalize()}"
+-            else
+-                MAIN_KAPT_CONFIGURATION_NAME
+-        }
+-
+-        fun Project.findKaptConfiguration(sourceSetName: String): Configuration? {
+-            return project.configurations.findByName(getKaptConfigurationName(sourceSetName))
+-        }
+-
+-        fun findMainKaptConfiguration(project: Project) = project.findKaptConfiguration(MAIN_KAPT_CONFIGURATION_NAME)
+-
+-        fun getKaptClasssesDir(project: Project, sourceSetName: String): File =
+-                File(project.project.buildDir, "tmp/kapt3/classes/$sourceSetName")
+-    }
+-
+-    private val kotlinToKaptGenerateStubsTasksMap = mutableMapOf<KotlinCompile, KaptGenerateStubsTask>()
+-
+-    override fun isApplicable(project: Project, task: KotlinCompile) = Kapt3GradleSubplugin.isEnabled(project)
+-
+-    fun getKaptGeneratedDir(project: Project, sourceSetName: String): File {
+-        return File(project.project.buildDir, "generated/source/kapt/$sourceSetName")
+-    }
+-
+-    fun getKaptGeneratedDirForKotlin(project: Project, sourceSetName: String): File {
+-        return File(project.project.buildDir, "generated/source/kaptKotlin/$sourceSetName")
+-    }
+-
+-    private fun Kapt3SubpluginContext.getKaptStubsDir() = createAndReturnTemporaryKaptDirectory("stubs")
+-
+-    private fun Kapt3SubpluginContext.getKaptIncrementalDataDir() = createAndReturnTemporaryKaptDirectory("incrementalData")
+-
+-    private fun Kapt3SubpluginContext.createAndReturnTemporaryKaptDirectory(name: String): File {
+-        val dir = File(project.buildDir, "tmp/kapt3/$name/$sourceSetName")
+-        dir.mkdirs()
+-        return dir
+-    }
+-
+-    private inner class Kapt3SubpluginContext(
+-            val project: Project,
+-            val kotlinCompile: KotlinCompile,
+-            val javaCompile: AbstractCompile,
+-            val kaptVariantData: KaptVariantData<*>?,
+-            val sourceSetName: String,
+-            val kaptExtension: KaptExtension,
+-            val kaptClasspath: MutableList<File>) {
+-        val sourcesOutputDir = getKaptGeneratedDir(project, sourceSetName)
+-        val kotlinSourcesOutputDir = getKaptGeneratedDirForKotlin(project, sourceSetName)
+-        val classesOutputDir = getKaptClasssesDir(project, sourceSetName)
+-
+-        val kaptClasspathArtifacts = project
+-                .resolveSubpluginArtifacts(listOf(this@Kapt3KotlinGradleSubplugin))
+-                .flatMap { it.value }
+-    }
+-
+-    override fun apply(
+-            project: Project, 
+-            kotlinCompile: KotlinCompile,
+-            javaCompile: AbstractCompile,
+-            variantData: Any?,
+-            javaSourceSet: SourceSet?
+-    ): List<SubpluginOption> {
+-        assert((variantData != null) xor (javaSourceSet != null))
+-
+-        val kaptClasspath = arrayListOf<File>()
+-
+-        fun handleSourceSet(sourceSetName: String) {
+-            val kaptConfiguration = project.findKaptConfiguration(sourceSetName)
+-            val filteredDependencies = kaptConfiguration?.dependencies?.filter {
+-                it.group != getGroupName() || it.name != getArtifactName()
+-            } ?: emptyList()
+-
+-            if (kaptConfiguration != null && filteredDependencies.isNotEmpty()) {
+-                javaCompile.dependsOn(kaptConfiguration.buildDependencies)
+-                kaptClasspath.addAll(kaptConfiguration.resolve())
+-            }
+-        }
+-
+-        val kaptVariantData = variantData as? KaptVariantData<*>
+-
+-        val sourceSetName = if (kaptVariantData != null) {
+-            for (provider in kaptVariantData.sourceProviders) {
+-                handleSourceSet((provider as AndroidSourceSet).name)
+-            }
+-
+-            kaptVariantData.name
+-        }
+-        else {
+-            if (javaSourceSet == null) error("Java source set should not be null")
+-
+-            handleSourceSet(javaSourceSet.name)
+-            javaSourceSet.name
+-        }
+-
+-        val kaptExtension = project.extensions.getByType(KaptExtension::class.java)
+-
+-        val context = Kapt3SubpluginContext(project, kotlinCompile, javaCompile,
+-                kaptVariantData, sourceSetName, kaptExtension, kaptClasspath)
+-
+-        val kaptGenerateStubsTask = context.createKaptGenerateStubsTask()
+-        val kaptTask = context.createKaptKotlinTask()
+-
+-        kaptGenerateStubsTask.dependsOn(*kotlinCompile.dependsOn.toTypedArray())
+-        kaptTask.dependsOn(kaptGenerateStubsTask)
+-        kotlinCompile.dependsOn(kaptTask)
+-
+-        /** Plugin options are applied to kapt*Compile inside [createKaptKotlinTask] */
+-        return emptyList()
+-    }
+-
+-    override fun getSubpluginKotlinTasks(project: Project, kotlinCompile: KotlinCompile): List<AbstractCompile> {
+-        val kaptGenerateStubsTask = kotlinToKaptGenerateStubsTasksMap[kotlinCompile]
+-        return if (kaptGenerateStubsTask == null) emptyList() else listOf(kaptGenerateStubsTask)
+-    }
+-
+-    // This method should be called no more than once for each Kapt3SubpluginContext
+-    private fun Kapt3SubpluginContext.buildOptions(aptMode: String): List<SubpluginOption> {
+-        val pluginOptions = mutableListOf<SubpluginOption>()
+-
+-        val generatedFilesDir = getKaptGeneratedDir(project, sourceSetName)
+-        kaptVariantData?.addJavaSourceFoldersToModel(generatedFilesDir)
+-
+-        pluginOptions += SubpluginOption("aptMode", aptMode)
+-        disableAnnotationProcessingInJavaTask()
+-
+-        // Skip annotation processing in kotlinc if no kapt dependencies were provided
+-        if (kaptClasspath.isEmpty()) return pluginOptions
+-
+-        kaptClasspath.forEach { pluginOptions += SubpluginOption("apclasspath", it.absolutePath) }
+-
+-        javaCompile.source(generatedFilesDir)
+-
+-        pluginOptions += SubpluginOption("sources", generatedFilesDir.canonicalPath)
+-        pluginOptions += SubpluginOption("classes", getKaptClasssesDir(project, sourceSetName).canonicalPath)
+-
+-        pluginOptions += SubpluginOption("incrementalData", getKaptIncrementalDataDir().canonicalPath)
+-
+-        val annotationProcessors = kaptExtension.processors
+-        if (annotationProcessors.isNotEmpty()) {
+-            pluginOptions += SubpluginOption("processors", annotationProcessors)
+-        }
+-
+-        val androidPlugin = kaptVariantData?.let {
+-            project.extensions.findByName("android") as? BaseExtension
+-        }
+-
+-        val androidOptions = kaptVariantData?.annotationProcessorOptions ?: emptyMap()
+-
+-        kotlinSourcesOutputDir.mkdirs()
+-
+-        val apOptions = kaptExtension.getAdditionalArguments(
+-                project,
+-                kaptVariantData?.variantData,
+-                androidPlugin
+-        ) + androidOptions + mapOf("kapt.kotlin.generated" to kotlinSourcesOutputDir.absolutePath)
+-
+-        pluginOptions += SubpluginOption("apoptions", encodeOptions(apOptions))
+-
+-        pluginOptions += SubpluginOption("javacArguments", encodeOptions(kaptExtension.getJavacOptions()))
+-
+-        addMiscOptions(pluginOptions)
+-
+-        return pluginOptions
+-    }
+-
+-    private fun Kapt3SubpluginContext.buildAndAddOptionsTo(container: CompilerPluginOptions, aptMode: String) {
+-        val compilerPluginId = getCompilerPluginId()
+-        for (option in buildOptions(aptMode)) {
+-            container.addPluginArgument(compilerPluginId, option.key, option.value)
+-        }
+-    }
+-
+-    fun encodeOptions(options: Map<String, String>): String {
+-        val os = ByteArrayOutputStream()
+-        val oos = ObjectOutputStream(os)
+-
+-        oos.writeInt(options.size)
+-        for ((k, v) in options.entries) {
+-            oos.writeUTF(k)
+-            oos.writeUTF(v)
+-        }
+-
+-        oos.flush()
+-        return printBase64Binary(os.toByteArray())
+-    }
+-
+-    private fun Kapt3SubpluginContext.addMiscOptions(pluginOptions: MutableList<SubpluginOption>) {
+-        if (kaptExtension.generateStubs) {
+-            project.logger.warn("'kapt.generateStubs' is not used by the 'kotlin-kapt' plugin")
+-        }
+-
+-        pluginOptions += SubpluginOption("useLightAnalysis", "${kaptExtension.useLightAnalysis}")
+-        pluginOptions += SubpluginOption("correctErrorTypes", "${kaptExtension.correctErrorTypes}")
+-        pluginOptions += SubpluginOption("stubs", getKaptStubsDir().canonicalPath)
+-
+-        if (project.hasProperty(VERBOSE_OPTION_NAME) && project.property(VERBOSE_OPTION_NAME) == "true") {
+-            pluginOptions += SubpluginOption("verbose", "true")
+-        }
+-    }
+-
+-    private fun Kapt3SubpluginContext.createKaptKotlinTask(): KaptTask {
+-        val kaptTask = project.tasks.create(getKaptTaskName("kapt"), KaptTask::class.java)
+-        kaptTask.kotlinCompileTask = kotlinCompile
+-
+-        kaptClasspathArtifacts.forEach { kaptTask.pluginOptions.addClasspathEntry(it) }
+-
+-        kaptTask.stubsDir = getKaptStubsDir()
+-        kaptTask.destinationDir = sourcesOutputDir
+-        kaptTask.mapClasspath { kotlinCompile.classpath }
+-        kaptTask.classesDir = classesOutputDir
+-
+-        kaptTask.mapSource {
+-            val sourcesFromKotlinTask = kotlinCompile.source
+-                    .filter { it.extension == "java" && !kaptTask.isInsideDestinationDirs(it) }
+-                    .asFileTree
+-
+-            val stubSources = project.fileTree(kaptTask.stubsDir)
+-
+-            sourcesFromKotlinTask + stubSources
+-        }
+-
+-        kotlinCompile.source(sourcesOutputDir, kotlinSourcesOutputDir)
+-
+-        if (kaptVariantData != null) {
+-            kaptVariantData.registerGeneratedJavaSource(project, kaptTask, javaCompile)
+-        }
+-        else {
+-            registerGeneratedJavaSource(kaptTask, javaCompile)
+-        }
+-
+-        buildAndAddOptionsTo(kaptTask.pluginOptions, aptMode = "apt")
+-        return kaptTask
+-    }
+-
+-    private fun Kapt3SubpluginContext.createKaptGenerateStubsTask(): KaptGenerateStubsTask {
+-        val kaptTask = project.tasks.create(getKaptTaskName("kaptGenerateStubs"), KaptGenerateStubsTask::class.java)
+-        kaptTask.kotlinCompileTask = kotlinCompile
+-        kotlinToKaptGenerateStubsTasksMap[kotlinCompile] = kaptTask
+-
+-        kaptClasspathArtifacts.forEach { kaptTask.pluginOptions.addClasspathEntry(it) }
+-
+-        kaptTask.stubsDir = getKaptStubsDir()
+-        kaptTask.destinationDir = getKaptIncrementalDataDir()
+-        kaptTask.mapClasspath { kotlinCompile.classpath }
+-        kaptTask.generatedSourcesDir = sourcesOutputDir
+-
+-        buildAndAddOptionsTo(kaptTask.pluginOptions, aptMode = "stubs")
+-
+-        return kaptTask
+-    }
+-
+-    private fun Kapt3SubpluginContext.getKaptTaskName(prefix: String): String {
+-        // Replace compile*Kotlin to kapt*Kotlin
+-        val baseName = kotlinCompile.name
+-        assert(baseName.startsWith("compile"))
+-        return baseName.replaceFirst("compile", prefix)
+-    }
+-
+-    private fun Kapt3SubpluginContext.disableAnnotationProcessingInJavaTask() {
+-        (javaCompile as? JavaCompile)?.let { javaCompile ->
+-            val options = javaCompile.options
+-            // 'android-apt' (com.neenbedankt) adds a File instance to compilerArgs (List<String>).
+-            // Although it's not our problem, we need to handle this case properly.
+-            val oldCompilerArgs: List<Any> = options.compilerArgs
+-            val newCompilerArgs = oldCompilerArgs.filterTo(mutableListOf()) {
+-                it !is CharSequence || !it.toString().startsWith("-proc:")
+-            }
+-            newCompilerArgs.add("-proc:none")
+-            @Suppress("UNCHECKED_CAST")
+-            options.compilerArgs = newCompilerArgs as List<String>
+-        }
+-    }
+-
+-    override fun getCompilerPluginId() = "org.jetbrains.kotlin.kapt3"
+-    override fun getGroupName() = "org.jetbrains.kotlin"
+-    override fun getArtifactName() = "kotlin-annotation-processing"
+-}
+-
+-internal fun registerGeneratedJavaSource(kaptTask: KaptTask, javaTask: AbstractCompile) {
+-    javaTask.source(kaptTask.destinationDir)
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/KaptGenerateStubsTask.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/KaptGenerateStubsTask.kt
+deleted file mode 100644
+index 96e826d..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/KaptGenerateStubsTask.kt
++++ /dev/null
+@@ -1,74 +0,0 @@
+-/*
+- * Copyright 2010-2017 JetBrains s.r.o.
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- * http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-package org.jetbrains.kotlin.gradle.internal
+-
+-import org.gradle.api.tasks.SourceTask
+-import org.gradle.api.tasks.incremental.IncrementalTaskInputs
+-import org.jetbrains.kotlin.com.intellij.openapi.util.io.FileUtil
+-import org.jetbrains.kotlin.gradle.plugin.kotlinDebug
+-import org.jetbrains.kotlin.gradle.tasks.FilteringSourceRootsContainer
+-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+-import org.jetbrains.kotlin.incremental.ChangedFiles
+-import org.jetbrains.kotlin.incremental.pathsAsStringRelativeTo
+-import java.io.File
+-
+-open class KaptGenerateStubsTask : KotlinCompile() {
+-    override val sourceRootsContainer = FilteringSourceRootsContainer(emptyList(), { isSourceRootAllowed(it) })
+-
+-    internal lateinit var kotlinCompileTask: KotlinCompile
+-
+-    lateinit var stubsDir: File
+-    lateinit var generatedSourcesDir: File
+-
+-    override fun source(vararg sources: Any?): SourceTask? {
+-        return super.source(sourceRootsContainer.add(sources))
+-    }
+-    override fun setSource(sources: Any?) {
+-        super.setSource(sourceRootsContainer.set(sources))
+-    }
+-
+-    private fun isSourceRootAllowed(source: File): Boolean {
+-        fun File.isInside(parent: File) = FileUtil.isAncestor(parent, this, /* strict = */ false)
+-
+-        return !source.isInside(destinationDir) &&
+-               !source.isInside(stubsDir) &&
+-               !source.isInside(generatedSourcesDir)
+-    }
+-
+-    override fun execute(inputs: IncrementalTaskInputs) {
+-        val sourceRoots = kotlinCompileTask.getSourceRoots()
+-        val allKotlinSources = sourceRoots.kotlinSourceFiles
+-
+-        logger.kotlinDebug { "All kotlin sources: ${allKotlinSources.pathsAsStringRelativeTo(project.rootProject.projectDir)}" }
+-
+-        if (allKotlinSources.isEmpty()) {
+-            logger.kotlinDebug { "No Kotlin files found, skipping KaptGenerateStubs task" }
+-            return
+-        }
+-
+-        sourceRoots.log(this.name, logger)
+-        val args = createCompilerArgs()
+-
+-        kotlinCompileTask.setupCompilerArgs(args)
+-        args.pluginClasspaths = (pluginOptions.classpath + args.pluginClasspaths).toSet().toTypedArray()
+-        args.pluginOptions = (pluginOptions.arguments + args.pluginOptions).toTypedArray()
+-        args.verbose = project.hasProperty("kapt.verbose") && project.property("kapt.verbose").toString().toBoolean() == true
+-
+-        compilerCalled = true
+-        callCompiler(args, sourceRoots, ChangedFiles(inputs))
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/KaptTask.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/KaptTask.kt
+deleted file mode 100644
+index a6ef4a2..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/KaptTask.kt
++++ /dev/null
+@@ -1,60 +0,0 @@
+-package org.jetbrains.kotlin.gradle.internal
+-
+-import org.gradle.api.GradleException
+-import org.gradle.api.tasks.TaskAction
+-import org.gradle.api.tasks.compile.AbstractCompile
+-import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
+-import org.jetbrains.kotlin.com.intellij.openapi.util.io.FileUtil
+-import org.jetbrains.kotlin.compilerRunner.GradleCompilerEnvironment
+-import org.jetbrains.kotlin.compilerRunner.GradleCompilerRunner
+-import org.jetbrains.kotlin.compilerRunner.OutputItemsCollectorImpl
+-import org.jetbrains.kotlin.gradle.tasks.*
+-import java.io.File
+-
+-open class KaptTask : AbstractCompile() {
+-    internal val pluginOptions = CompilerPluginOptions()
+-    internal lateinit var kotlinCompileTask: KotlinCompile
+-
+-    fun isInsideDestinationDirs(file: File): Boolean {
+-        return FileUtil.isAncestor(destinationDir, file, /* strict = */ false)
+-                || FileUtil.isAncestor(classesDir, file, /* strict = */ false)
+-    }
+-
+-    lateinit var classesDir: File
+-    lateinit var stubsDir: File
+-
+-    @TaskAction
+-    override fun compile() {
+-        /** Delete everything inside generated sources and classes output directory
+-         * (annotation processing is not incremental) */
+-        destinationDir.clearDirectory()
+-        classesDir.clearDirectory()
+-
+-        val sourceRootsFromKotlin = kotlinCompileTask.sourceRootsContainer.sourceRoots
+-        val rawSourceRoots = FilteringSourceRootsContainer(sourceRootsFromKotlin, { !isInsideDestinationDirs(it) })
+-        val sourceRoots = SourceRoots.ForJvm.create(kotlinCompileTask.source, rawSourceRoots)
+-
+-        val args = K2JVMCompilerArguments()
+-        kotlinCompileTask.setupCompilerArgs(args)
+-
+-        args.pluginClasspaths = (pluginOptions.classpath + args.pluginClasspaths).toSet().toTypedArray()
+-        args.pluginOptions = (pluginOptions.arguments + args.pluginOptions).toTypedArray()
+-        args.verbose = project.hasProperty("kapt.verbose") && project.property("kapt.verbose").toString().toBoolean() == true
+-
+-        val messageCollector = GradleMessageCollector(logger)
+-        val outputItemCollector = OutputItemsCollectorImpl()
+-        val environment = GradleCompilerEnvironment(kotlinCompileTask.compilerJar, messageCollector, outputItemCollector, args)
+-        if (environment.toolsJar == null) {
+-            throw GradleException("Could not find tools.jar in system classpath, which is required for kapt to work")
+-        }
+-
+-        val compilerRunner = GradleCompilerRunner(project)
+-        val exitCode = compilerRunner.runJvmCompiler(sourceRoots.kotlinSourceFiles, sourceRoots.javaSourceRoots, args, environment)
+-        throwGradleExceptionIfError(exitCode)
+-    }
+-
+-    private fun File.clearDirectory() {
+-        deleteRecursively()
+-        mkdirs()
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KaptExtension.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KaptExtension.kt
+deleted file mode 100644
+index 49964a2..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KaptExtension.kt
++++ /dev/null
+@@ -1,108 +0,0 @@
+-/*
+- * Copyright 2010-2016 JetBrains s.r.o.
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- * http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-package org.jetbrains.kotlin.gradle.plugin
+-
+-import groovy.lang.Closure
+-import org.gradle.api.Project
+-import java.util.*
+-
+-open class KaptExtension {
+-
+-    open var generateStubs: Boolean = false
+-
+-    open var inheritedAnnotations: Boolean = true
+-
+-    open var useLightAnalysis: Boolean = true
+-
+-    open var correctErrorTypes: Boolean = false
+-
+-    open var processors: String = ""
+-
+-    private var apOptionsClosure: Closure<*>? = null
+-    private var javacOptionsClosure: Closure<*>? = null
+-
+-    open fun arguments(closure: Closure<*>) {
+-        this.apOptionsClosure = closure
+-    }
+-
+-    open fun javacOptions(closure: Closure<*>) {
+-        this.javacOptionsClosure = closure
+-    }
+-
+-    fun getJavacOptions(): Map<String, String> {
+-        val closureToExecute = javacOptionsClosure ?: return emptyMap()
+-        val executor = KaptJavacOptionsDelegate().apply { execute(closureToExecute) }
+-        return executor.options
+-    }
+-
+-    fun getAdditionalArguments(project: Project, variantData: Any?, androidExtension: Any?): Map<String, String> {
+-        val closureToExecute = apOptionsClosure ?: return emptyMap()
+-
+-        val executor = KaptAnnotationProcessorOptions(project, variantData, androidExtension)
+-        executor.execute(closureToExecute)
+-        return executor.options
+-    }
+-
+-    fun getAdditionalArgumentsForJavac(project: Project, variantData: Any?, androidExtension: Any?): List<String> {
+-        val javacArgs = mutableListOf<String>()
+-        for ((key, value) in getAdditionalArguments(project, variantData, androidExtension)) {
+-            javacArgs += "-A" + key + (if (value.isNotEmpty()) "=$value" else "")
+-        }
+-        return javacArgs
+-    }
+-}
+-
+-/**
+- * [project], [variant] and [android] properties are intended to be used inside the closure.
+- */
+-open class KaptAnnotationProcessorOptions(
+-        @Suppress("unused") open val project: Project,
+-        @Suppress("unused") open val variant: Any?,
+-        @Suppress("unused") open val android: Any?
+-) {
+-    internal val options = LinkedHashMap<String, String>()
+-
+-    @Suppress("unused")
+-    open fun arg(name: Any, vararg values: Any) {
+-        options.put(name.toString(), values.joinToString(" "))
+-    }
+-
+-    fun execute(closure: Closure<*>) {
+-        closure.resolveStrategy = Closure.DELEGATE_FIRST
+-        closure.delegate = this
+-        closure.call()
+-    }
+-
+-}
+-
+-open class KaptJavacOptionsDelegate {
+-    internal val options = LinkedHashMap<String, String>()
+-
+-    open fun option(name: Any, value: Any) {
+-        options.put(name.toString(), value.toString())
+-    }
+-
+-    open fun option(name: Any) {
+-        options.put(name.toString(), "")
+-    }
+-
+-    fun execute(closure: Closure<*>) {
+-        closure.resolveStrategy = Closure.DELEGATE_FIRST
+-        closure.delegate = this
+-        closure.call()
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinGradleBuildServices.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinGradleBuildServices.kt
+index 8d741f3..4a1a9db 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinGradleBuildServices.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinGradleBuildServices.kt
+@@ -22,8 +22,8 @@ import org.gradle.BuildResult
+ import org.gradle.api.invocation.Gradle
+ import org.gradle.api.logging.Logging
+ import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
+-import org.jetbrains.kotlin.com.intellij.openapi.vfs.impl.ZipHandler
+-import org.jetbrains.kotlin.com.intellij.openapi.vfs.impl.jar.CoreJarFileSystem
++import com.intellij.openapi.vfs.impl.ZipHandler
++import com.intellij.openapi.vfs.impl.jar.CoreJarFileSystem
+ import org.jetbrains.kotlin.compilerRunner.DELETED_SESSION_FILE_PREFIX
+ import org.jetbrains.kotlin.compilerRunner.GradleCompilerRunner
+ import org.jetbrains.kotlin.gradle.tasks.AbstractKotlinCompile
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt
+index 2fa8b82..c9cb98e 100755
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt
+@@ -1,18 +1,11 @@
+ package org.jetbrains.kotlin.gradle.plugin
+ 
+-import com.android.build.gradle.BaseExtension
+-import com.android.build.gradle.BasePlugin
+-import com.android.build.gradle.api.AndroidSourceSet
+-import com.android.builder.model.SourceProvider
+ import groovy.lang.Closure
+-import org.apache.tools.ant.util.ReflectUtil.newInstance
+ import org.gradle.api.InvalidUserDataException
+ import org.gradle.api.Plugin
+ import org.gradle.api.Project
+-import org.gradle.api.artifacts.Configuration
+ import org.gradle.api.logging.Logger
+ import org.gradle.api.logging.Logging
+-import org.gradle.api.plugins.InvalidPluginException
+ import org.gradle.api.plugins.JavaBasePlugin
+ import org.gradle.api.plugins.JavaPlugin
+ import org.gradle.api.plugins.JavaPluginConvention
+@@ -20,18 +13,14 @@ import org.gradle.api.tasks.Delete
+ import org.gradle.api.tasks.SourceSet
+ import org.gradle.api.tasks.compile.AbstractCompile
+ import org.gradle.api.tasks.compile.JavaCompile
+-import org.jetbrains.kotlin.com.intellij.openapi.util.io.FileUtil
+-import org.jetbrains.kotlin.com.intellij.openapi.util.text.StringUtil.compareVersionNumbers
++import com.intellij.openapi.util.io.FileUtil
+ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmOptionsImpl
+ import org.jetbrains.kotlin.gradle.internal.*
+-import org.jetbrains.kotlin.gradle.internal.Kapt3KotlinGradleSubplugin.Companion.getKaptClasssesDir
+ import org.jetbrains.kotlin.gradle.tasks.*
+ import org.jetbrains.kotlin.gradle.utils.ParsedGradleVersion
+ import org.jetbrains.kotlin.incremental.configureMultiProjectIncrementalCompilation
+ import java.io.File
+-import java.net.URL
+ import java.util.*
+-import java.util.jar.Manifest
+ 
+ val KOTLIN_AFTER_JAVA_TASK_SUFFIX = "AfterJava"
+ val KOTLIN_DSL_NAME = "kotlin"
+@@ -112,8 +101,6 @@ internal class Kotlin2JvmSourceSetProcessor(
+             tasksProvider.createKotlinJVMTask(project, taskName, sourceSet.name)
+ 
+     override fun doTargetSpecificProcessing() {
+-        val aptConfiguration = project.createAptConfiguration(sourceSet.name, kotlinPluginVersion)
+-
+         project.afterEvaluate { project ->
+             if (project != null) {
+                 val javaTask = project.tasks.findByName(sourceSet.compileJavaTaskName)
+@@ -121,22 +108,7 @@ internal class Kotlin2JvmSourceSetProcessor(
+                 val subpluginEnvironment = loadSubplugins(project)
+                 val appliedPlugins = subpluginEnvironment.addSubpluginOptions(
+                         project, kotlinTask, javaTask as JavaCompile, null, sourceSet)
+-
+-                var kotlinAfterJavaTask: KotlinCompile? = null
+-
+-                if (!Kapt3GradleSubplugin.isEnabled(project) && aptConfiguration.allDependencies.size > 1) {
+-                    javaTask.dependsOn(aptConfiguration.buildDependencies)
+-
+-                    val (aptOutputDir, aptWorkingDir) = project.getAptDirsForSourceSet(sourceSetName)
+-
+-                    val kaptManager = AnnotationProcessingManager(kotlinTask, javaTask, sourceSetName,
+-                            aptConfiguration.resolve(), aptOutputDir, aptWorkingDir)
+-
+-                    kotlinAfterJavaTask = project.initKapt(kotlinTask, javaTask, kaptManager,
+-                            sourceSetName, null, subpluginEnvironment, tasksProvider)
+-                } else {
+-                    removeAnnotationProcessingPluginClasspathEntry(kotlinTask)
+-                }
++                val kotlinAfterJavaTask: KotlinCompile? = null
+ 
+                 sourceSet.java.srcDirs.forEach { kotlinSourceSet.kotlin.srcDir(it) }
+ 
+@@ -192,7 +164,7 @@ internal class Kotlin2JsSourceSetProcessor(
+             tasksProvider.createKotlinJSTask(project, taskName, sourceSet.name)
+ 
+     override fun doTargetSpecificProcessing() {
+-        project.tasks.findByName(sourceSet.classesTaskName).dependsOn(kotlinTask)
++        project.tasks.findByName(sourceSet.classesTaskName)!!.dependsOn(kotlinTask)
+         kotlinTask.source(kotlinSourceSet.kotlin)
+         createCleanSourceMapTask()
+ 
+@@ -239,7 +211,7 @@ internal class KotlinCommonSourceSetProcessor(
+     override fun doTargetSpecificProcessing() {
+         project.afterEvaluate { project ->
+             kotlinTask.source(kotlinSourceSet.kotlin)
+-            project.tasks.findByName(sourceSet.classesTaskName).dependsOn(kotlinTask)
++            project.tasks.findByName(sourceSet.classesTaskName)!!.dependsOn(kotlinTask)
+             // can be missing (e.g. in case of tests)
+             project.tasks.findByName(sourceSet.jarTaskName)?.dependsOn(kotlinTask)
+             val javaTask = project.tasks.findByName(sourceSet.compileJavaTaskName)
+@@ -302,10 +274,6 @@ internal open class KotlinPlugin(
+     override fun buildSourceSetProcessor(project: Project, javaBasePlugin: JavaBasePlugin, sourceSet: SourceSet, kotlinPluginVersion: String) =
+             Kotlin2JvmSourceSetProcessor(project, javaBasePlugin, sourceSet, tasksProvider, kotlinSourceSetProvider, kotlinPluginVersion, kotlinGradleBuildServices)
+ 
+-    override fun apply(project: Project) {
+-        project.createKaptExtension()
+-        super.apply(project)
+-    }
+ }
+ 
+ internal open class KotlinCommonPlugin(
+@@ -326,220 +294,6 @@ internal open class Kotlin2JsPlugin(
+             Kotlin2JsSourceSetProcessor(project, javaBasePlugin, sourceSet, tasksProvider, kotlinSourceSetProvider)
+ }
+ 
+-internal open class KotlinAndroidPlugin(
+-        val tasksProvider: KotlinTasksProvider,
+-        private val kotlinSourceSetProvider: KotlinSourceSetProvider,
+-        private val kotlinPluginVersion: String,
+-        private val kotlinGradleBuildServices: KotlinGradleBuildServices
+-) : Plugin<Project> {
+-
+-    override fun apply(project: Project) {
+-        val version = loadAndroidPluginVersion()
+-        if (version != null) {
+-            val minimalVersion = "1.1.0"
+-            if (compareVersionNumbers(version, minimalVersion) < 0) {
+-                throw IllegalStateException("Kotlin: Unsupported version of com.android.tools.build:gradle plugin: version $minimalVersion or higher should be used with kotlin-android plugin")
+-            }
+-        }
+-
+-        val kotlinTools = KotlinConfigurationTools(
+-                kotlinSourceSetProvider,
+-                tasksProvider,
+-                kotlinPluginVersion,
+-                kotlinGradleBuildServices)
+-
+-        val legacyVersionThreshold = "2.5.0"
+-
+-        val variantProcessor = if (compareVersionNumbers(version, legacyVersionThreshold) < 0)
+-            LegacyAndroidAndroidProjectHandler(kotlinTools)
+-        else
+-            newInstance(
+-                    Class.forName("org.jetbrains.kotlin.gradle.plugin.Android25ProjectHandler"),
+-                    arrayOf(kotlinTools.javaClass), arrayOf(kotlinTools)) as AbstractAndroidProjectHandler<*>
+-
+-        variantProcessor.handleProject(project)
+-    }
+-}
+-
+-class KotlinConfigurationTools internal constructor(val kotlinSourceSetProvider: KotlinSourceSetProvider,
+-                                                    val kotlinTasksProvider: KotlinTasksProvider,
+-                                                    val kotlinPluginVersion: String,
+-                                                    val kotlinGradleBuildServices: KotlinGradleBuildServices)
+-
+-/** Part of Android configuration, that works only with the old public API.
+- * @see [LegacyAndroidAndroidProjectHandler] that is implemented with the old internal API and [AndroidGradle25VariantProcessor] that works
+- *       with the new public API */
+-abstract class AbstractAndroidProjectHandler<V>(private val kotlinConfigurationTools: KotlinConfigurationTools) {
+-
+-    protected val artifactDifferenceRegistryProvider get() =
+-            kotlinConfigurationTools.kotlinGradleBuildServices.artifactDifferenceRegistryProvider
+-
+-    protected val logger = Logging.getLogger(this.javaClass)
+-
+-    protected abstract fun forEachVariant(project: Project, action: (V) -> Unit): Unit
+-
+-    protected abstract fun getSourceProviders(variantData: V): Iterable<SourceProvider>
+-    protected abstract fun getAllJavaSources(variantData: V): Iterable<File>
+-    protected abstract fun getVariantName(variant: V): String
+-    protected abstract fun getTestedVariantData(variantData: V): V?
+-    protected abstract fun getJavaTask(variantData: V): AbstractCompile?
+-    protected abstract fun addJavaSourceDirectoryToVariantModel(variantData: V, javaSourceDirectory: File): Unit
+-
+-    protected open fun checkVariantIsValid(variant: V) = Unit
+-
+-    protected abstract fun wireKotlinTasks(project: Project,
+-                                           androidPlugin: BasePlugin,
+-                                           androidExt: BaseExtension,
+-                                           variantData: V,
+-                                           javaTask: AbstractCompile,
+-                                           kotlinTask: KotlinCompile,
+-                                           kotlinAfterJavaTask: KotlinCompile?): Unit
+-
+-    protected abstract fun configureMultiProjectIc(project: Project,
+-                                                   variantData: V,
+-                                                   javaTask: AbstractCompile,
+-                                                   kotlinTask: KotlinCompile,
+-                                                   kotlinAfterJavaTask: KotlinCompile?)
+-
+-    protected abstract fun wrapVariantDataForKapt(variantData: V): KaptVariantData<V>
+-
+-    fun handleProject(project: Project) {
+-        val ext = project.extensions.getByName("android") as BaseExtension
+-        val aptConfigurations = hashMapOf<String, Configuration>()
+-
+-        ext.sourceSets.all { sourceSet ->
+-            logger.kotlinDebug("Creating KotlinSourceSet for source set $sourceSet")
+-            val kotlinSourceSet = kotlinConfigurationTools.kotlinSourceSetProvider.create(sourceSet.name)
+-            kotlinSourceSet.kotlin.srcDir(project.file(project.file("src/${sourceSet.name}/kotlin")))
+-            sourceSet.addConvention(KOTLIN_DSL_NAME, kotlinSourceSet)
+-
+-            aptConfigurations.put(sourceSet.name, project.createAptConfiguration(sourceSet.name, kotlinConfigurationTools.kotlinPluginVersion))
+-        }
+-
+-        val kotlinOptions = KotlinJvmOptionsImpl()
+-        kotlinOptions.noJdk = true
+-        ext.addExtension(KOTLIN_OPTIONS_DSL_NAME, kotlinOptions)
+-
+-        project.createKaptExtension()
+-
+-        project.afterEvaluate { project ->
+-            if (project != null) {
+-                val androidPluginIds = listOf("android", "com.android.application", "android-library", "com.android.library",
+-                        "com.android.test", "com.android.feature")
+-                val plugin = androidPluginIds.asSequence()
+-                                     .mapNotNull { project.plugins.findPlugin(it) as? BasePlugin }
+-                                     .firstOrNull()
+-                             ?: throw InvalidPluginException("'kotlin-android' expects one of the Android Gradle " +
+-                                                             "plugins to be applied to the project: \n" +
+-                                                             androidPluginIds.joinToString("\n\t") { "* $it" })
+-
+-                val subpluginEnvironment = loadSubplugins(project)
+-
+-                forEachVariant(project) {
+-                    processVariant(it, project, ext, plugin, aptConfigurations, kotlinOptions,
+-                            kotlinConfigurationTools.kotlinTasksProvider, subpluginEnvironment)
+-                }
+-            }
+-        }
+-    }
+-
+-    private fun processVariant(variantData: V,
+-                               project: Project,
+-                               androidExt: BaseExtension,
+-                               androidPlugin: BasePlugin,
+-                               aptConfigurations: Map<String, Configuration>,
+-                               rootKotlinOptions: KotlinJvmOptionsImpl,
+-                               tasksProvider: KotlinTasksProvider, subpluginEnvironment: SubpluginEnvironment) {
+-
+-        checkVariantIsValid(variantData)
+-
+-        val variantDataName = getVariantName(variantData)
+-        logger.kotlinDebug("Process variant [$variantDataName]")
+-
+-        val javaTask = getJavaTask(variantData)
+-
+-        if (javaTask == null) {
+-            logger.info("KOTLIN: javaTask is missing for $variantDataName, so Kotlin files won't be compiled for it")
+-            return
+-        }
+-
+-        val kotlinTaskName = "compile${variantDataName.capitalize()}Kotlin"
+-        // todo: Investigate possibility of creating and configuring kotlinTask before evaluation
+-        val kotlinTask = tasksProvider.createKotlinJVMTask(project, kotlinTaskName, variantDataName)
+-        kotlinTask.parentKotlinOptionsImpl = rootKotlinOptions
+-
+-        // store kotlin classes in separate directory. They will serve as class-path to java compiler
+-        kotlinTask.destinationDir = File(project.buildDir, "tmp/kotlin-classes/$variantDataName")
+-        kotlinTask.description = "Compiles the $variantDataName kotlin."
+-
+-        val isKapt3Enabled = Kapt3GradleSubplugin.isEnabled(project)
+-
+-        val aptFiles = arrayListOf<File>()
+-
+-        if (!isKapt3Enabled) {
+-            var hasAnyKaptDependency: Boolean = false
+-            for (provider in getSourceProviders(variantData)) {
+-                val aptConfiguration = aptConfigurations[(provider as AndroidSourceSet).name]
+-                // Ignore if there's only an annotation processor wrapper in dependencies (added by default)
+-                if (aptConfiguration != null && aptConfiguration.allDependencies.size > 1) {
+-                    javaTask.dependsOn(aptConfiguration.buildDependencies)
+-                    aptFiles.addAll(aptConfiguration.resolve())
+-                    hasAnyKaptDependency = true
+-                }
+-            }
+-
+-            if (!hasAnyKaptDependency) {
+-                removeAnnotationProcessingPluginClasspathEntry(kotlinTask)
+-            }
+-        } else {
+-            removeAnnotationProcessingPluginClasspathEntry(kotlinTask)
+-        }
+-
+-        var kotlinAfterJavaTask: KotlinCompile? = null
+-
+-        if (javaTask is JavaCompile && aptFiles.isNotEmpty() && !isKapt3Enabled) {
+-            val (aptOutputDir, aptWorkingDir) = project.getAptDirsForSourceSet(variantDataName)
+-
+-            addJavaSourceDirectoryToVariantModel(variantData, aptOutputDir)
+-
+-            val kaptManager = AnnotationProcessingManager(kotlinTask, javaTask, variantDataName,
+-                    aptFiles.toSet(), aptOutputDir, aptWorkingDir, variantData)
+-
+-            kotlinAfterJavaTask = project.initKapt(kotlinTask, javaTask, kaptManager,
+-                    variantDataName, rootKotlinOptions, subpluginEnvironment, tasksProvider)
+-        }
+-
+-        for (task in listOfNotNull(kotlinTask, kotlinAfterJavaTask)) {
+-            configureSources(task, variantData)
+-        }
+-
+-        wireKotlinTasks(project, androidPlugin, androidExt, variantData, javaTask,
+-                kotlinTask, kotlinAfterJavaTask)
+-
+-        configureMultiProjectIc(project, variantData, javaTask, kotlinTask, kotlinAfterJavaTask)
+-
+-        val appliedPlugins = subpluginEnvironment.addSubpluginOptions(
+-                project, kotlinTask, javaTask, wrapVariantDataForKapt(variantData), null)
+-
+-        appliedPlugins.flatMap { it.getSubpluginKotlinTasks(project, kotlinTask) }
+-                .forEach { configureSources(it, variantData) }
+-    }
+-
+-    private fun configureSources(compileTask: AbstractCompile, variantData: V) {
+-        val logger = compileTask.project.logger
+-
+-        for (provider in getSourceProviders(variantData)) {
+-            val kotlinSourceSet = provider.getConvention(KOTLIN_DSL_NAME) as? KotlinSourceSet ?: continue
+-            compileTask.source(kotlinSourceSet.kotlin)
+-        }
+-
+-        for (javaSrcDir in getAllJavaSources(variantData)) {
+-            compileTask.source(javaSrcDir)
+-            logger.kotlinDebug("Source directory $javaSrcDir was added to kotlin source for ${compileTask.name}")
+-        }
+-    }
+-}
+-
+ internal fun configureJavaTask(kotlinTask: KotlinCompile, javaTask: AbstractCompile, logger: Logger) {
+     // Gradle Java IC in older Gradle versions (before 2.14) cannot check .class directories updates.
+     // To make it work, reset the up-to-date status of compileJava with this flag.
+@@ -593,7 +347,7 @@ internal fun createSyncOutputTask(
+     syncTask.kotlinTask = kotlinCompile
+     kotlinTask.javaOutputDir = javaDir
+     kotlinAfterJavaTask?.javaOutputDir = javaDir
+-    syncTask.kaptClassesDir = getKaptClasssesDir(project, variantName)
++    syncTask.kaptClassesDir = File(project.buildDir, "tmp/kapt3/classes/$variantName")
+ 
+     // copying should be executed after a latter task
+     val previousTask = kotlinAfterJavaTask ?: javaTask
+@@ -602,18 +356,6 @@ internal fun createSyncOutputTask(
+     project.logger.kotlinDebug { "Created task ${syncTask.path} to copy kotlin classes from $kotlinDir to $javaDir" }
+ }
+ 
+-private val KOTLIN_ANNOTATION_PROCESSING_FILE_REGEX = "kotlin-annotation-processing-[\\-0-9A-Za-z.]+\\.jar".toRegex()
+-
+-private fun removeAnnotationProcessingPluginClasspathEntry(kotlinCompile: KotlinCompile) {
+-    kotlinCompile.pluginOptions.classpath
+-            .map(::File)
+-            .filter { it.name.matches(KOTLIN_ANNOTATION_PROCESSING_FILE_REGEX) }
+-            .forEach {
+-                kotlinCompile.logger.kotlinDebug("Removing plugin classpath dependency $it")
+-                kotlinCompile.pluginOptions.removeClasspathEntry(it)
+-            }
+-}
+-
+ private fun loadSubplugins(project: Project): SubpluginEnvironment {
+     try {
+         val subplugins = ServiceLoader.load(KotlinGradleSubplugin::class.java, project.buildscript.classLoader)
+@@ -689,113 +431,3 @@ internal class SubpluginEnvironment(
+     }
+ }
+ 
+-private fun Project.getAptDirsForSourceSet(sourceSetName: String): Pair<File, File> {
+-    val aptOutputDir = File(buildDir, "generated/source/kapt")
+-    val aptOutputDirForVariant = File(aptOutputDir, sourceSetName)
+-
+-    val aptWorkingDir = File(buildDir, "tmp/kapt")
+-    val aptWorkingDirForVariant = File(aptWorkingDir, sourceSetName)
+-
+-    return aptOutputDirForVariant to aptWorkingDirForVariant
+-}
+-
+-private fun Project.createAptConfiguration(sourceSetName: String, kotlinPluginVersion: String): Configuration {
+-    val aptConfigurationName = Kapt3KotlinGradleSubplugin.getKaptConfigurationName(sourceSetName)
+-
+-    configurations.findByName(aptConfigurationName)?.let { return it }
+-    val aptConfiguration = configurations.create(aptConfigurationName)
+-
+-    // Add base kotlin-annotation-processing artifact for the main kapt configuration,
+-    // All other configurations (such as kaptTest) should extend the main one
+-    if (aptConfiguration.name == Kapt3KotlinGradleSubplugin.MAIN_KAPT_CONFIGURATION_NAME) {
+-        val kotlinAnnotationProcessingDep = "org.jetbrains.kotlin:kotlin-annotation-processing:$kotlinPluginVersion"
+-        aptConfiguration.dependencies.add(dependencies.create(kotlinAnnotationProcessingDep))
+-    } else {
+-        // "main" configuration can be created after some other. We should handle this case
+-        val mainConfiguration = Kapt3KotlinGradleSubplugin.findMainKaptConfiguration(this)
+-                ?: createAptConfiguration("main", kotlinPluginVersion)
+-        aptConfiguration.extendsFrom(mainConfiguration)
+-    }
+-
+-    return aptConfiguration
+-}
+-
+-private fun Project.createKaptExtension() {
+-    extensions.create("kapt", KaptExtension::class.java)
+-}
+-
+-//copied from BasePlugin.getLocalVersion
+-private fun loadAndroidPluginVersion(): String? {
+-    try {
+-        val clazz = BasePlugin::class.java
+-        val className = clazz.simpleName + ".class"
+-        val classPath = clazz.getResource(className).toString()
+-        if (!classPath.startsWith("jar")) {
+-            // Class not from JAR, unlikely
+-            return null
+-        }
+-        val manifestPath = classPath.substring(0, classPath.lastIndexOf("!") + 1) + "/META-INF/MANIFEST.MF"
+-
+-        val jarConnection = URL(manifestPath).openConnection()
+-        jarConnection.useCaches = false
+-        val jarInputStream = jarConnection.inputStream
+-        val attr = Manifest(jarInputStream).mainAttributes
+-        jarInputStream.close()
+-        return attr.getValue("Plugin-Version")
+-    } catch (t: Throwable) {
+-        return null
+-    }
+-}
+-
+-//Copied from StringUtil.compareVersionNumbers
+-private fun compareVersionNumbers(v1: String?, v2: String?): Int {
+-    if (v1 == null && v2 == null) {
+-        return 0
+-    }
+-    if (v1 == null) {
+-        return -1
+-    }
+-    if (v2 == null) {
+-        return 1
+-    }
+-
+-    val pattern = "[\\.\\_\\-]".toRegex()
+-    val digitsPattern = "\\d+".toRegex()
+-    val part1 = v1.split(pattern)
+-    val part2 = v2.split(pattern)
+-
+-    var idx = 0
+-    while (idx < part1.size && idx < part2.size) {
+-        val p1 = part1[idx]
+-        val p2 = part2[idx]
+-
+-        val cmp: Int
+-        if (p1.matches(digitsPattern) && p2.matches(digitsPattern)) {
+-            cmp = p1.toInt().compareTo(p2.toInt())
+-        } else {
+-            cmp = part1[idx].compareTo(part2[idx])
+-        }
+-        if (cmp != 0) return cmp
+-        idx++
+-    }
+-
+-    if (part1.size == part2.size) {
+-        return 0
+-    } else {
+-        val left = part1.size > idx
+-        val parts = if (left) part1 else part2
+-
+-        while (idx < parts.size) {
+-            val p = parts[idx]
+-            val cmp: Int
+-            if (p.matches(digitsPattern)) {
+-                cmp = Integer(p).compareTo(0)
+-            } else {
+-                cmp = 1
+-            }
+-            if (cmp != 0) return if (left) cmp else -cmp
+-            idx++
+-        }
+-        return 0
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt
+index e04b3cb..ddf835d 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt
+@@ -59,10 +59,6 @@ open class KotlinCommonPluginWrapper @Inject constructor(fileResolver: FileResol
+             KotlinCommonPlugin(KotlinCommonTasksProvider(), KotlinSourceSetProviderImpl(fileResolver), kotlinPluginVersion)
+ }
+ 
+-open class KotlinAndroidPluginWrapper @Inject constructor(fileResolver: FileResolver): KotlinBasePluginWrapper(fileResolver) {
+-    override fun getPlugin(kotlinGradleBuildServices: KotlinGradleBuildServices) =
+-            KotlinAndroidPlugin(AndroidTasksProvider(), KotlinSourceSetProviderImpl(fileResolver), kotlinPluginVersion, kotlinGradleBuildServices)
+-}
+ 
+ open class Kotlin2JsPluginWrapper @Inject constructor(fileResolver: FileResolver): KotlinBasePluginWrapper(fileResolver) {
+     override fun getPlugin(kotlinGradleBuildServices: KotlinGradleBuildServices) =
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/LegacyAndroidAndroidProjectHandler.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/LegacyAndroidAndroidProjectHandler.kt
+deleted file mode 100644
+index 40d1540..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/LegacyAndroidAndroidProjectHandler.kt
++++ /dev/null
+@@ -1,133 +0,0 @@
+-package org.jetbrains.kotlin.gradle.plugin
+-
+-import com.android.build.gradle.BaseExtension
+-import com.android.build.gradle.BasePlugin
+-import com.android.build.gradle.internal.variant.BaseVariantData
+-import com.android.build.gradle.internal.variant.BaseVariantOutputData
+-import com.android.build.gradle.internal.variant.TestVariantData
+-import com.android.builder.model.SourceProvider
+-import org.gradle.api.Project
+-import org.gradle.api.ProjectConfigurationException
+-import org.gradle.api.tasks.compile.AbstractCompile
+-import org.jetbrains.kotlin.gradle.internal.KaptTask
+-import org.jetbrains.kotlin.gradle.internal.KaptVariantData
+-import org.jetbrains.kotlin.gradle.internal.registerGeneratedJavaSource
+-import org.jetbrains.kotlin.gradle.plugin.android.AndroidGradleWrapper
+-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+-import org.jetbrains.kotlin.incremental.configureMultiProjectIncrementalCompilation
+-import org.jetbrains.kotlin.incremental.multiproject.ArtifactDifferenceRegistryProviderAndroidWrapper
+-import java.io.File
+-
+-internal class LegacyAndroidAndroidProjectHandler(kotlinConfigurationTools: KotlinConfigurationTools)
+-    : AbstractAndroidProjectHandler<BaseVariantData<out BaseVariantOutputData>>(kotlinConfigurationTools) {
+-
+-    override fun getSourceProviders(variantData: BaseVariantData<out BaseVariantOutputData>): Iterable<SourceProvider> =
+-            variantData.sourceProviders
+-
+-    override fun getAllJavaSources(variantData: BaseVariantData<out BaseVariantOutputData>): Iterable<File> =
+-            AndroidGradleWrapper.getJavaSources(variantData)
+-
+-    override fun forEachVariant(project: Project, action: (BaseVariantData<out BaseVariantOutputData>) -> Unit) {
+-        val plugin = (project.plugins.findPlugin("android")
+-                      ?: project.plugins.findPlugin("android-library")
+-                      ?: project.plugins.findPlugin("com.android.test")) as BasePlugin
+-        val variantManager = AndroidGradleWrapper.getVariantDataManager(plugin)
+-        variantManager.variantDataList.forEach(action)
+-    }
+-
+-    override fun wireKotlinTasks(project: Project,
+-                                 androidPlugin: BasePlugin,
+-                                 androidExt: BaseExtension,
+-                                 variantData: BaseVariantData<out BaseVariantOutputData>,
+-                                 javaTask: AbstractCompile,
+-                                 kotlinTask: KotlinCompile,
+-                                 kotlinAfterJavaTask: KotlinCompile?
+-    ) {
+-        kotlinTask.dependsOn(*javaTask.dependsOn.toTypedArray())
+-
+-        kotlinTask.mapClasspath {
+-            javaTask.classpath + project.files(AndroidGradleWrapper.getRuntimeJars(androidPlugin, androidExt))
+-        }
+-
+-        getTestedVariantData(variantData)?.let { testedVariantData ->
+-            // Android Gradle plugin bypasses the Gradle finalizedBy for its tasks in some cases, and
+-            // the Kotlin classes may not be copied for the tested variant. Make sure they are.
+-            kotlinTask.dependsOn(syncOutputTaskName(getVariantName(testedVariantData)))
+-        }
+-
+-        configureJavaTask(kotlinTask, javaTask, logger)
+-        createSyncOutputTask(project, kotlinTask, javaTask, kotlinAfterJavaTask, getVariantName(variantData))
+-    }
+-
+-    override fun getVariantName(variant: BaseVariantData<out BaseVariantOutputData>): String = variant.name
+-
+-    override fun checkVariantIsValid(variant: BaseVariantData<out BaseVariantOutputData>): Unit {
+-        if (AndroidGradleWrapper.isJackEnabled(variant)) {
+-            throw ProjectConfigurationException(
+-                    "Kotlin Gradle plugin does not support the deprecated Jack toolchain.\n" +
+-                    "Disable Jack or revert to Kotlin Gradle plugin version 1.1.1.", null)
+-        }
+-    }
+-
+-    override fun getJavaTask(variantData: BaseVariantData<out BaseVariantOutputData>): AbstractCompile? =
+-            AndroidGradleWrapper.getJavaTask(variantData)
+-
+-    override fun addJavaSourceDirectoryToVariantModel(variantData: BaseVariantData<out BaseVariantOutputData>,
+-                                                      javaSourceDirectory: File) =
+-            variantData.addJavaSourceFoldersToModel(javaSourceDirectory)
+-
+-    override fun configureMultiProjectIc(project: Project, variantData: BaseVariantData<out BaseVariantOutputData>, javaTask: AbstractCompile, kotlinTask: KotlinCompile, kotlinAfterJavaTask: KotlinCompile?) {
+-        if ((kotlinAfterJavaTask ?: kotlinTask).incremental) {
+-            val artifactFile = project.tryGetSingleArtifact(variantData)
+-            val artifactDifferenceRegistryProvider = ArtifactDifferenceRegistryProviderAndroidWrapper(
+-                    artifactDifferenceRegistryProvider,
+-                    { AndroidGradleWrapper.getJarToAarMapping(variantData) }
+-            )
+-            configureMultiProjectIncrementalCompilation(project, kotlinTask, javaTask, kotlinAfterJavaTask,
+-                                                        artifactDifferenceRegistryProvider, artifactFile)
+-        }
+-    }
+-
+-    override fun getTestedVariantData(variantData: BaseVariantData<*>): BaseVariantData<*>? =
+-            ((variantData as? TestVariantData)?.testedVariantData as? BaseVariantData<*>)
+-
+-    private fun Project.tryGetSingleArtifact(variantData: BaseVariantData<*>): File? {
+-        val log = logger
+-        log.kotlinDebug { "Trying to determine single artifact for project $path" }
+-
+-        val outputs = variantData.outputs
+-        if (outputs.size != 1) {
+-            log.kotlinDebug { "Output count != 1 for variant: ${outputs.map { it.outputFile.relativeTo(rootDir).path }.joinToString()}" }
+-            return null
+-        }
+-
+-        return variantData.outputs.first().outputFile
+-    }
+-
+-    private val BaseVariantData<*>.sourceProviders: List<SourceProvider>
+-        get() = variantConfiguration.sortedSourceProviders
+-
+-    private inner class KaptLegacyVariantData(variantData: BaseVariantData<out BaseVariantOutputData>)
+-        : KaptVariantData<BaseVariantData<out BaseVariantOutputData>>(variantData) {
+-
+-        override val name: String = variantData.name
+-        override val sourceProviders: Iterable<SourceProvider> = getSourceProviders(variantData)
+-        override fun addJavaSourceFoldersToModel(generatedFilesDir: File) =
+-                addJavaSourceDirectoryToVariantModel(variantData, generatedFilesDir)
+-
+-        override val annotationProcessorOptions: Map<String, String>? =
+-                AndroidGradleWrapper.getAnnotationProcessorOptionsFromAndroidVariant(variantData)
+-
+-        override fun registerGeneratedJavaSource(
+-            project: Project,
+-            kaptTask: KaptTask,
+-            javaTask: AbstractCompile
+-        ) {
+-            registerGeneratedJavaSource(kaptTask, javaTask)
+-        }
+-    }
+-
+-    override fun wrapVariantDataForKapt(variantData: BaseVariantData<out BaseVariantOutputData>)
+-            : KaptVariantData<BaseVariantData<out BaseVariantOutputData>> =
+-            KaptLegacyVariantData(variantData)
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SourceRoots.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SourceRoots.kt
+index 7471b66..2a6655d 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SourceRoots.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SourceRoots.kt
+@@ -3,7 +3,7 @@ package org.jetbrains.kotlin.gradle.tasks
+ import org.gradle.api.file.FileTree
+ import org.gradle.api.file.SourceDirectorySet
+ import org.gradle.api.logging.Logger
+-import org.jetbrains.kotlin.com.intellij.openapi.util.io.FileUtil
++import com.intellij.openapi.util.io.FileUtil
+ import org.jetbrains.kotlin.gradle.plugin.kotlinDebug
+ import org.jetbrains.kotlin.incremental.isJavaFile
+ import org.jetbrains.kotlin.incremental.isKotlinFile
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SyncOutputTask.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SyncOutputTask.kt
+index c603161..a8a8efe 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SyncOutputTask.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/SyncOutputTask.kt
+@@ -23,7 +23,7 @@ import org.gradle.api.tasks.OutputDirectory
+ import org.gradle.api.tasks.TaskAction
+ import org.gradle.api.tasks.incremental.IncrementalTaskInputs
+ import org.gradle.api.tasks.incremental.InputFileDetails
+-import org.jetbrains.kotlin.com.intellij.openapi.util.io.FileUtil.isAncestor
++import com.intellij.openapi.util.io.FileUtil.isAncestor
+ import org.jetbrains.kotlin.gradle.plugin.kotlinDebug
+ import java.io.File
+ import java.io.ObjectInputStream
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/Tasks.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/Tasks.kt
+index 9f53973..b419094 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/Tasks.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/tasks/Tasks.kt
+@@ -151,13 +151,6 @@ abstract class AbstractKotlinCompile<T : CommonCompilerArguments>() : AbstractCo
+     internal abstract fun callCompiler(args: T, sourceRoots: SourceRoots, changedFiles: ChangedFiles)
+ 
+     open fun setupCompilerArgs(args: T, defaultsOnly: Boolean = false) {
+-        args.coroutinesState = when (coroutines) {
+-            Coroutines.ENABLE -> CommonCompilerArguments.ENABLE
+-            Coroutines.WARN -> CommonCompilerArguments.WARN
+-            Coroutines.ERROR -> CommonCompilerArguments.ERROR
+-        }
+-
+-        logger.kotlinDebug { "args.coroutinesState=${args.coroutinesState}" }
+ 
+         if (project.logger.isDebugEnabled) {
+             args.verbose = true
+@@ -377,7 +370,6 @@ open class Kotlin2JsCompile() : AbstractKotlinCompile<K2JSCompilerArguments>(),
+                 null
+         }
+ 
+-        args.friendModules = friendDependency
+ 
+         logger.kotlinDebug("compiling with args ${ArgumentUtils.convertArgumentsToStringList(args)}")
+ 
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiProjectIncrementalCompilationUtil.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiProjectIncrementalCompilationUtil.kt
+index af9f1c9..b3ad90e 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiProjectIncrementalCompilationUtil.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiProjectIncrementalCompilationUtil.kt
+@@ -21,7 +21,7 @@ import org.gradle.api.Task
+ import org.gradle.api.logging.Logger
+ import org.gradle.api.tasks.compile.AbstractCompile
+ import org.gradle.api.tasks.compile.JavaCompile
+-import org.jetbrains.kotlin.com.intellij.openapi.util.io.FileUtil
++import com.intellij.openapi.util.io.FileUtil
+ import org.jetbrains.kotlin.gradle.plugin.kotlinDebug
+ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+ import org.jetbrains.kotlin.incremental.multiproject.ArtifactDifferenceRegistryProvider
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiproject/ArtifactDifferenceRegistryAndroidWrapper.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiproject/ArtifactDifferenceRegistryAndroidWrapper.kt
+deleted file mode 100644
+index 0cd969b..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiproject/ArtifactDifferenceRegistryAndroidWrapper.kt
++++ /dev/null
+@@ -1,47 +0,0 @@
+-/*
+- * Copyright 2010-2016 JetBrains s.r.o.
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- * http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-package org.jetbrains.kotlin.incremental.multiproject
+-
+-import java.io.File
+-
+-internal class ArtifactDifferenceRegistryProviderAndroidWrapper(
+-        private val provider: ArtifactDifferenceRegistryProvider,
+-        private val jarToAarMapping: () -> Map<File, File>
+-) : ArtifactDifferenceRegistryProvider {
+-    override fun <T> withRegistry(report: (String)->Unit, fn: (ArtifactDifferenceRegistry)->T): T? {
+-        return provider.withRegistry(report) { originalRegistry ->
+-            val wrapped = ArtifactDifferenceRegistryAndroidWrapper(originalRegistry, jarToAarMapping())
+-            fn(wrapped)
+-        }
+-    }
+-
+-    override fun clean() {
+-        provider.clean()
+-    }
+-}
+-
+-// When lib is compiled, changes are associated with .aar files.
+-// However when app is compiled, there is just .jar in classpath.
+-private class ArtifactDifferenceRegistryAndroidWrapper(
+-        private val registry: ArtifactDifferenceRegistry,
+-        private val jarToAarMapping: Map<File, File>
+-) : ArtifactDifferenceRegistry by registry {
+-    override fun get(artifact: File): Iterable<ArtifactDifference>? {
+-        val mappedFile = jarToAarMapping[artifact] ?: return null
+-        return registry[mappedFile]
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiproject/ArtifactDifferenceRegistryImpl.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiproject/ArtifactDifferenceRegistryImpl.kt
+index 37872f7..00e46d4 100644
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiproject/ArtifactDifferenceRegistryImpl.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/incremental/multiproject/ArtifactDifferenceRegistryImpl.kt
+@@ -16,7 +16,7 @@
+ 
+ package org.jetbrains.kotlin.incremental.multiproject
+ 
+-import org.jetbrains.kotlin.com.intellij.util.io.DataExternalizer
++import com.intellij.util.io.DataExternalizer
+ import org.jetbrains.kotlin.incremental.DirtyData
+ import org.jetbrains.kotlin.incremental.LookupSymbol
+ import org.jetbrains.kotlin.incremental.storage.BasicStringMap
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-android-extensions.properties b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-android-extensions.properties
+deleted file mode 100644
+index a2d0320..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-android-extensions.properties
++++ /dev/null
+@@ -1 +0,0 @@
+-implementation-class=org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubpluginIndicator
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-android.properties b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-android.properties
+deleted file mode 100644
+index 56c00dc..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-android.properties
++++ /dev/null
+@@ -1 +0,0 @@
+-implementation-class=org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPluginWrapper
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-kapt.properties b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-kapt.properties
+deleted file mode 100644
+index 3249724..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/kotlin-kapt.properties
++++ /dev/null
+@@ -1 +0,0 @@
+-implementation-class=org.jetbrains.kotlin.gradle.internal.Kapt3GradleSubplugin
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.android.extensions.properties b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.android.extensions.properties
+deleted file mode 100644
+index a2d0320..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.android.extensions.properties
++++ /dev/null
+@@ -1 +0,0 @@
+-implementation-class=org.jetbrains.kotlin.gradle.internal.AndroidExtensionsSubpluginIndicator
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.android.properties b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.android.properties
+deleted file mode 100644
+index 56c00dc..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.android.properties
++++ /dev/null
+@@ -1 +0,0 @@
+-implementation-class=org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPluginWrapper
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.kapt.properties b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.kapt.properties
+deleted file mode 100644
+index 3249724..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/gradle-plugins/org.jetbrains.kotlin.kapt.properties
++++ /dev/null
+@@ -1 +0,0 @@
+-implementation-class=org.jetbrains.kotlin.gradle.internal.Kapt3GradleSubplugin
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/services/org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/services/org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin
+deleted file mode 100644
+index 9291a3a..0000000
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/services/org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin
++++ /dev/null
+@@ -1,2 +0,0 @@
+-org.jetbrains.kotlin.gradle.internal.AndroidSubplugin
+-org.jetbrains.kotlin.gradle.internal.Kapt3KotlinGradleSubplugin
+\ No newline at end of file

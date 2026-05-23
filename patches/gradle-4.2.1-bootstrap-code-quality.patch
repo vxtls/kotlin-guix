@@ -1,0 +1,85 @@
+diff -ruN a/gradle/buildScanUserData.gradle b/gradle/buildScanUserData.gradle
+--- a/gradle/buildScanUserData.gradle	2026-05-11 12:57:49.906063275 -0400
++++ b/gradle/buildScanUserData.gradle	2026-05-11 12:57:49.908063449 -0400
+@@ -94,34 +94,5 @@
+         }
+     }
+ 
+-    // Capture individual issues for some reports
+-    gradle.taskGraph.afterTask { Task task, TaskState state ->
+-        if (task instanceof Checkstyle) {
+-            if (state.failure && task.reports.xml.destination.exists()) {
+-                def checkstyle = new XmlSlurper().parse(task.reports.xml.destination)
+-                def errors = checkstyle.file.collect { fileTag ->
+-                    fileTag.error.collect {
+-                        String filePath = task.project.rootProject.relativePath(fileTag.@name.text())
+-                        "${filePath}:${it.@line}:${it.@column} \u2192 ${it.@message}"
+-                    }
+-                }.flatten()
+-                errors.each { task.project.buildScan.value 'Checkstyle Issue', it }
+-            }
+-        }
+-        if (task instanceof CodeNarc) {
+-            if (state.failure && task.reports.xml.destination.exists()) {
+-                def codenarc = new XmlSlurper().parse(task.reports.xml.destination)
+-                def errors = codenarc.Package.collect {
+-                    it.File.collect { fileTag ->
+-                        fileTag.Violation.collect {
+-                            String filePath = task.project.rootProject.relativePath(fileTag.@name.text())
+-                            "${filePath}:${it.@lineNumber} \u2192 ${it.Message.text()}"
+-                        }
+-                    }.flatten()
+-                }.flatten()
+-                errors.each { task.project.buildScan.value 'CodeNarc Issue', it }
+-            }
+-        }
+-    }
+ }
+ 
+diff -ruN a/gradle/codeQuality.gradle b/gradle/codeQuality.gradle
+--- a/gradle/codeQuality.gradle	2026-05-11 12:57:49.900062753 -0400
++++ b/gradle/codeQuality.gradle	2026-05-11 12:57:49.903063014 -0400
+@@ -1,6 +1,3 @@
+-apply plugin: 'checkstyle'
+-apply plugin: 'codenarc'
+-
+ plugins.withType(JavaBasePlugin) {
+     // Apply to all projects depending on :core
+     configurations.compile.dependencies.withType(ProjectDependency).matching { it.dependencyProject == project(":core") }.all {
+@@ -8,35 +5,8 @@
+     }
+ }
+ 
+-def codeQualityConfigDir = new File(buildscript.sourceFile.parentFile.parentFile, 'config')
+-
+-codenarc {
+-    configFile = new File(codeQualityConfigDir, "codenarc.xml")
+-}
+-
+-checkstyle {
+-    configDir = new File(codeQualityConfigDir, "checkstyle")
+-}
+-
+-tasks.withType(CodeNarc) {
+-    reports.xml.enabled = true
+-}
+-
+-configurations.codenarc.resolutionStrategy.force(libraries.groovy)
+-
+-plugins.withType(GroovyBasePlugin) {
+-    sourceSets.all { sourceSet ->
+-        task "${sourceSet.getTaskName('checkstyle', 'groovy')}"(type: Checkstyle) {
+-            configFile = new File(checkstyle.configDir, "checkstyle-groovy.xml")
+-            source sourceSet.allGroovy
+-            classpath = sourceSet.compileClasspath
+-            reports.xml.destination new File(checkstyle.reportsDir, "${sourceSet.name}-groovy.xml")
+-        }
+-    }
+-}
+-
+ def codeQualityTasks = tasks.matching { task ->
+-    [org.gradle.api.plugins.quality.CodeNarc, org.gradle.api.plugins.quality.Checkstyle, org.gradle.plugin.devel.tasks.ValidateTaskProperties].any { it.isInstance(task) }
++    [org.gradle.plugin.devel.tasks.ValidateTaskProperties].any { it.isInstance(task) }
+ }
+ 
+ task codeQuality {

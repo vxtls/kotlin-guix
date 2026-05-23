@@ -1,0 +1,87 @@
+TODO: Remove all hunks here expect the first one?
+--- a/gradle/dependencies.gradle
++++ b/gradle/dependencies.gradle
+@@ -24,7 +24,7 @@
+ versions.groovy = groovyVersion
+ versions.bouncycastle = '1.58'
+ versions.jettyVersion = "9.4.31.v20200723"
+-versions.maven = '3.0.4'
++versions.maven = '[3.0, 3.1)'
+ versions.httpclient = '4.4.1'
+ 
+ libraries.ant = ['org.apache.ant:ant:1.9.9', 'org.apache.ant:ant-launcher:1.9.9']
+@@ -93,7 +94,7 @@
+ 
+ libraries.nekohtml = "net.sourceforge.nekohtml:nekohtml:1.9.14"
+ 
+-libraries.maven3 = "org.apache.maven:maven-core:${versions.maven}"
++libraries.maven3 = ["org.apache.maven:maven-core:${versions.maven}", "org.sonatype.aether:aether-api:[1.13,2)", "org.sonatype.aether:aether-impl:[1.13,2)", "org.sonatype.aether:aether-util:[1.13,2)"]
+ 
+ libraries.spock = [
+     'org.spockframework:spock-core:1.0-groovy-2.4',
+@@ -168,24 +168,16 @@
+                         add('org.apache.maven.wagon:wagon-file:2.4')
+                         add('org.apache.maven.wagon:wagon-http:2.4')
+                         add('org.apache.maven.wagon:wagon-provider-api:2.4')
+-                        add('org.apache.maven.wagon:wagon-http-shared4:2.4')
++                        add('org.apache.maven.wagon:wagon-http-shared:2.4')
+                         add('org.codehaus.plexus:plexus-container-default:1.5.5')
+-                        add('org.sonatype.aether:aether-connector-wagon:1.13.1')
++                        add('org.apache.maven.resolver:maven-resolver-transport-wagon:1.9.4')
+                         add('org.sonatype.plexus:plexus-cipher:1.7')
+                     }
+                 }
+                 withVariant('runtime') {
+                     withDependencies { it.removeAll { it.group == 'org.sonatype.sisu' }}
+                 }
+             }
+-            withModule('org.apache.maven.wagon:wagon-provider-api') {
+-                withVariant('default') {
+-                    withDependencies { it.findAll { it.name == 'plexus-utils' }.each { changeVersionInMetadata it, '2.1' }}
+-                }
+-                withVariant('runtime') {
+-                    withDependencies { it.findAll { it.name == 'plexus-utils' }.each { changeVersionInMetadata it, '2.1' }}
+-                }
+-            }
+             withModule('org.apache.xbean:xbean-reflect') {
+                 withVariant('default') {
+                     withDependencies { it.removeAll { it.group == 'commons-logging' || it.group == 'log4j' }}
+@@ -202,7 +194,7 @@
+                     withDependencies { it.removeAll { it.group == 'com.google.collections' || it.group == 'junit' || it.group == 'org.apache.xbean' }}
+                 }
+             }
+-            withModule('org.sonatype.aether:aether-connector-wagon') {
++            withModule('org.apache.maven.resolver:maven-resolver-transport-wagon') {
+                 withVariant('default') {
+                     withDependencies { it.removeAll { it.group == 'org.sonatype.sisu' }}
+                 }
+@@ -231,7 +223,7 @@
+                     withDependencies { it.removeAll { it.group == 'org.apache.httpcomponents' }}
+                 }
+             }
+-            withModule('org.apache.maven.wagon:wagon-http-shared4') {
++            withModule('org.apache.maven.wagon:wagon-http-shared') {
+                 withVariant('default') {
+                     withDependencies { it.removeAll { it.group == 'org.jsoup' || it.group == 'commons-logging' || it.group == 'org.apache.httpcomponents' }}
+                 }
+@@ -373,6 +373,10 @@
+                 details.useTarget(libraries.asm_tree)
+             } else if (details.requested.group == 'cglib') {
+                 details.useTarget(libraries.cglib)
++            } else if (details.requested.group == 'org.apache.maven') {
++               details.useVersion(versions.maven)
++            } else if (details.requested.name == 'plexus-container-default') {
++               details.useVersion("[1.5,2)")
+             } else if (details.requested.group == 'org.apache.ivy') {
+                 details.useTarget(libraries.ivy)
+             } else if (details.requested.group == 'org.testng') {
+--- a/subprojects/build-init/build-init.gradle
++++ b/subprojects/build-init/build-init.gradle
+@@ -15,6 +15,7 @@
+  * limitations under the License.
+  */
+ dependencies {
++    compile 'org.sonatype.aether:aether-api:[1.13,2)'
+     compile libraries.groovy
+     compile libraries.groovyTemplates
+     compile project(':core')

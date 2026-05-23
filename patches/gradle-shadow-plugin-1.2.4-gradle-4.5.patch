@@ -1,0 +1,75 @@
+diff -uNr a/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/DefaultInheritManifest.groovy b/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/DefaultInheritManifest.groovy
+--- a/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/DefaultInheritManifest.groovy	2016-11-02 22:03:58.000000000 -0400
++++ b/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/DefaultInheritManifest.groovy	2026-05-10 12:50:37.429837856 -0400
+@@ -66,7 +66,6 @@
+         return base.getEffectiveManifest()
+     }
+ 
+-    @Override
+     Manifest writeTo(Writer writer) {
+         this.getEffectiveManifest().writeTo(writer)
+         return this
+diff -uNr a/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowCopyAction.groovy b/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowCopyAction.groovy
+--- a/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowCopyAction.groovy	2016-11-02 22:03:58.000000000 -0400
++++ b/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowCopyAction.groovy	2026-05-10 12:50:37.426837594 -0400
+@@ -33,7 +33,7 @@
+ import org.objectweb.asm.ClassReader
+ import org.objectweb.asm.ClassVisitor
+ import org.objectweb.asm.ClassWriter
+-import org.objectweb.asm.commons.RemappingClassAdapter
++import org.objectweb.asm.commons.ClassRemapper
+ 
+ import java.util.zip.ZipException
+ 
+@@ -262,7 +262,7 @@
+             // that use the constant pool to determine the dependencies of a class.
+             ClassWriter cw = new ClassWriter(0)
+ 
+-            ClassVisitor cv = new RemappingClassAdapter(cw, remapper)
++            ClassVisitor cv = new ClassRemapper(cw, remapper)
+ 
+             try {
+                 cr.accept(cv, ClassReader.EXPAND_FRAMES)
+diff -uNr a/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowJar.java b/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowJar.java
+--- a/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowJar.java	2016-11-02 22:03:58.000000000 -0400
++++ b/src/main/groovy/com/github/jengelman/gradle/plugins/shadow/tasks/ShadowJar.java	2026-05-10 12:50:37.469841339 -0400
+@@ -8,8 +8,6 @@
+ import com.github.jengelman.gradle.plugins.shadow.transformers.GroovyExtensionModuleTransformer;
+ import com.github.jengelman.gradle.plugins.shadow.transformers.ServiceFileTransformer;
+ import com.github.jengelman.gradle.plugins.shadow.transformers.Transformer;
+-import groovy.lang.MetaClass;
+-import org.codehaus.groovy.runtime.InvokerHelper;
+ import org.gradle.api.Action;
+ import org.gradle.api.artifacts.Configuration;
+ import org.gradle.api.file.FileCollection;
+@@ -311,30 +309,4 @@
+         this.dependencyFilter = filter;
+     }
+ 
+-    // This code is only to make IntelliJ happy.
+-    private transient MetaClass metaClass = InvokerHelper.getMetaClass(this.getClass());
+-
+-    public Object getProperty(String property) {
+-        return this.getMetaClass().getProperty(this, property);
+-    }
+-
+-    public void setProperty(String property, Object newValue) {
+-        this.getMetaClass().setProperty(this, property, newValue);
+-    }
+-
+-    public Object invokeMethod(String name, Object args) {
+-        return this.getMetaClass().invokeMethod(this, name, args);
+-    }
+-
+-    public MetaClass getMetaClass() {
+-        if(this.metaClass == null) {
+-            this.metaClass = InvokerHelper.getMetaClass(this.getClass());
+-        }
+-
+-        return this.metaClass;
+-    }
+-
+-    public void setMetaClass(MetaClass metaClass) {
+-        this.metaClass = metaClass;
+-    }
+ }

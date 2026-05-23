@@ -1,0 +1,25 @@
+diff --git a/provider/src/main/kotlin/org/gradle/kotlin/dsl/provider/KotlinBuildScriptCompiler.kt b/provider/src/main/kotlin/org/gradle/kotlin/dsl/provider/KotlinBuildScriptCompiler.kt
+--- a/provider/src/main/kotlin/org/gradle/kotlin/dsl/provider/KotlinBuildScriptCompiler.kt
++++ b/provider/src/main/kotlin/org/gradle/kotlin/dsl/provider/KotlinBuildScriptCompiler.kt
+@@ -36,5 +36,5 @@ import org.gradle.plugin.management.internal.PluginRequests
+ import org.gradle.plugin.use.internal.PluginRequestCollector
+ 
+-import org.jetbrains.kotlin.com.intellij.openapi.util.text.StringUtilRt.convertLineSeparators
++import com.intellij.openapi.util.text.StringUtilRt.convertLineSeparators
+ 
+ import java.io.File
+diff --git a/provider/src/main/kotlin/org/gradle/kotlin/dsl/support/KotlinCompiler.kt b/provider/src/main/kotlin/org/gradle/kotlin/dsl/support/KotlinCompiler.kt
+--- a/provider/src/main/kotlin/org/gradle/kotlin/dsl/support/KotlinCompiler.kt
++++ b/provider/src/main/kotlin/org/gradle/kotlin/dsl/support/KotlinCompiler.kt
+@@ -33,7 +33,7 @@ import org.jetbrains.kotlin.codegen.CompilationException
+ 
+-import org.jetbrains.kotlin.com.intellij.openapi.Disposable
+-import org.jetbrains.kotlin.com.intellij.openapi.project.Project
+-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer.dispose
+-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer.newDisposable
++import com.intellij.openapi.Disposable
++import com.intellij.openapi.project.Project
++import com.intellij.openapi.util.Disposer.dispose
++import com.intellij.openapi.util.Disposer.newDisposable
+ 
+ import org.jetbrains.kotlin.config.CommonConfigurationKeys

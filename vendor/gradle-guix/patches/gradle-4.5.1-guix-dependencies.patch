@@ -1,0 +1,56 @@
+TODO: Fix the relevant Guix packages to have these dependencies in POMs instead
+--- a/gradle/dependencies.gradle
++++ b/gradle/dependencies.gradle
+@@ -26,13 +26,14 @@
+ versions.maven = '3.0.4'
+ versions.httpclient = '4.4.1'
+ 
+-libraries.ant = 'org.apache.ant:ant:1.9.9'
++libraries.ant = ['org.apache.ant:ant:1.9.9', 'org.apache.ant:ant-launcher:1.9.9']
+ libraries.asm =  'org.ow2.asm:asm:6.0'
++libraries.asm_analysis =  'org.ow2.asm:asm-analysis:6.0'
+ libraries.asm_commons =  'org.ow2.asm:asm-commons:6.0'
+ libraries.asm_util =  'org.ow2.asm:asm-util:6.0'
+ libraries.asm_tree =  'org.ow2.asm:asm-tree:6.0'
+ libraries.cglib = 'cglib:cglib:3.2.5'
+-libraries.bndlib = 'biz.aQute.bnd:biz.aQute.bndlib:3.4.0'
++libraries.bndlib = ['biz.aQute.bnd:biz.aQute.bndlib:3.4.0', 'biz.aQute.bnd:biz.aQute.bndlib.libg:3.4.0']
+ libraries.commons_cli = 'commons-cli:commons-cli:1.4'
+ libraries.commons_io = "commons-io:commons-io:${versions.commons_io}"
+ libraries.commons_lang = 'commons-lang:commons-lang:2.6'
+@@ -65,11 +65,11 @@
+ libraries.jettySecurity = "org.eclipse.jetty:jetty-security:${versions.jettyVersion}"
+ libraries.jettyServer = "org.eclipse.jetty:jetty-server:${versions.jettyVersion}"
+ libraries.jettyUtil = "org.eclipse.jetty:jetty-util:${versions.jettyVersion}"
+-libraries.jetty = "org.eclipse.jetty:jetty-http:${versions.jettyVersion}"
+-libraries.jettyWebApp = "org.eclipse.jetty:jetty-webapp:${versions.jettyVersion}"
++libraries.jetty = ["org.eclipse.jetty:jetty-http:${versions.jettyVersion}", libraries.jettyIo, libraries.jettyUtil]
++libraries.jettyWebApp = ["org.eclipse.jetty:jetty-webapp:${versions.jettyVersion}", libraries.jettySecurity, libraries.jettyServlet, libraries.servletApi, libraries.jettyServer] + libraries.jetty
+ libraries.commons_codec = "commons-codec:commons-codec:1.11"
+ libraries.jcifs = "jcifs:jcifs:1.3.17"
+-libraries.commons_httpclient = "org.apache.httpcomponents:httpclient:${versions.httpclient}"
++libraries.commons_httpclient = ["org.apache.httpcomponents:httpclient:${versions.httpclient}", "org.apache.httpcomponents:httpcore:${versions.httpclient}"]
+ 
+ 
+ libraries += [
+@@ -87,7 +87,7 @@
+         libraries.commons_httpclient,
+         libraries.jsch
+     ],
+-    testng: 'org.testng:testng:6.3.1',
++    testng: ['org.testng:testng:6.3.1', 'com.beust:jcommander:1.72', 'org.yaml:snakeyaml:1.17'],
+     bsh: 'org.apache-extras.beanshell:bsh:2.0b6'
+ ]
+ 
+@@ -374,8 +374,10 @@
+                details.useVersion(versions.maven)
+             } else if (details.requested.group == 'org.apache.ivy') {
+                 details.useTarget(libraries.ivy)
++            } else if (details.requested.name == 'asm-analysis') {
++                details.useTarget(libraries.asm_analysis)
+             } else if (details.requested.group == 'org.testng') {
+-                details.useTarget(libraries.testng)
++                details.useTarget(libraries.testng[0])
+             }
+         }
+     }

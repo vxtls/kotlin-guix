@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Guix Bootstrap <bootstrap@example.invalid>
+Date: Thu, 1 Jan 1970 00:00:00 +0000
+Subject: [PATCH] Do not configure remote performance test infrastructure
+
+The inherited Guix Gradle bootstrap phases remove the buildSrc classes for
+distributed/performance testing because they depend on remote CI services and
+previous Gradle distributions.  Keep the product subprojects buildable by not
+applying that test-only script when src/performanceTest is present.
+---
+ gradle/groovyProject.gradle | 4 ----
+ 1 file changed, 4 deletions(-)
+
+diff --git a/gradle/groovyProject.gradle b/gradle/groovyProject.gradle
+index 3ec6408..08683fe 100644
+--- a/gradle/groovyProject.gradle
++++ b/gradle/groovyProject.gradle
+@@ -100,10 +100,6 @@ if (file("src/crossVersionTest").exists()) {
+     apply from: "$rootDir/gradle/crossVersionTest.gradle"
+ }
+ 
+-if (file("src/performanceTest").exists()) {
+-    apply from: "$rootDir/gradle/performanceTest.gradle"
+-}
+-
+ if (file("src/jmh").exists()) {
+     apply from: "$rootDir/gradle/jmh.gradle"
+ }
+-- 
+2.41.0

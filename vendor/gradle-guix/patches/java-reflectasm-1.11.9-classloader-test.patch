@@ -1,0 +1,32 @@
+--- a/test/com/esotericsoftware/reflectasm/ClassLoaderTest.java
++++ b/test/com/esotericsoftware/reflectasm/ClassLoaderTest.java
+@@ -71,13 +71,17 @@ public class ClassLoaderTest extends TestCase {
+ 		testObject2 = null;
+ 		access2 = null;
+ 
+-		reclaimLoaders();
++		reclaimLoaders(initialCount);
+ 
+ 		// Yeah, reclaimed!
+ 		assertEquals(initialCount, AccessClassLoader.activeAccessClassLoaders());
+ 	}
+ 
+ 	private void reclaimLoaders () throws Exception {
++		reclaimLoaders(1);
++	}
++
++	private void reclaimLoaders (int expectedCount) throws Exception {
+ 		// Force GC to reclaim unreachable (or only weak-reachable) objects
+ 		System.gc();
+ 		try {
+@@ -88,8 +92,9 @@ public class ClassLoaderTest extends TestCase {
+ 		}
+ 		System.gc();
+ 		int times = 0;
+-		while (AccessClassLoader.activeAccessClassLoaders() > 1 && times < 50) { // max 5 seconds, should be instant
++		while (AccessClassLoader.activeAccessClassLoaders() > expectedCount && times < 50) { // max 5 seconds, should be instant
+ 			Thread.sleep(100); // test again
++			System.gc();
+ 			times++;
+ 		}
+ 	}

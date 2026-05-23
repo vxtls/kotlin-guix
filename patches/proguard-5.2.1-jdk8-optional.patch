@@ -1,0 +1,12 @@
+diff -uNr a/src/proguard/gradle/ProGuardTask.java b/src/proguard/gradle/ProGuardTask.java
+--- a/src/proguard/gradle/ProGuardTask.java	2015-03-22 15:58:00.000000000 -0400
++++ b/src/proguard/gradle/ProGuardTask.java	2026-05-10 12:11:52.559376551 -0400
+@@ -68,7 +68,7 @@
+         return getProject().files(inJarFiles);
+     }
+ 
+-    @Optional @OutputFiles
++    @org.gradle.api.tasks.Optional @OutputFiles
+     protected FileCollection getOutJarFileCollection()
+     {
+         return getProject().files(outJarFiles);

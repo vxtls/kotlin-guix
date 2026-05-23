@@ -1,0 +1,13 @@
+Fix nested test class lookup with Groovy 3.
+
+--- a/spock-specs/src/test/groovy/org/spockframework/smoke/condition/ConditionEvaluation.groovy
++++ b/spock-specs/src/test/groovy/org/spockframework/smoke/condition/ConditionEvaluation.groovy
+@@ -215,7 +215,7 @@ class ConditionEvaluation extends EmbeddedSpecification {
+   }
+ 
+   def "AttributeExpression"() {
+-    def attrs = new Attributes()
++    def attrs = new ConditionEvaluation.Attributes()
+     attrs.x = 1
+     attrs.y = attrs
+ 

@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Guix Bootstrap <bootstrap@example.invalid>
+Date: Thu, 1 Jan 1970 00:00:00 +0000
+Subject: [PATCH] Accept Groovy 3 static type checking
+
+Gradle's bootstrap build in this repository runs with the Guix Groovy 3
+toolchain.  Groovy 3 does not narrow the task parameter enough for the
+AtomicReference<JMHTask> call, so cast it explicitly.
+---
+ src/main/groovy/me/champeau/gradle/JMHPlugin.groovy | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/main/groovy/me/champeau/gradle/JMHPlugin.groovy b/src/main/groovy/me/champeau/gradle/JMHPlugin.groovy
+index 70e2f06..61d7f40 100644
+--- a/src/main/groovy/me/champeau/gradle/JMHPlugin.groovy
++++ b/src/main/groovy/me/champeau/gradle/JMHPlugin.groovy
+@@ -128,7 +128,7 @@ class JMHPlugin implements Plugin<Project> {
+             @Override
+             void execute(final Task task) {
+                 if (task instanceof JMHTask) {
+-                    def lastAdded = lastAddedRef.getAndSet(task)
++                    def lastAdded = lastAddedRef.getAndSet((JMHTask) task)
+                     if (lastAdded) {
+                         task.mustRunAfter(lastAdded)
+                     }
+-- 
+2.41.0
