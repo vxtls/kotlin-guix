@@ -1,0 +1,484 @@
+Backport the Kotlin 1.1.60 embeddable compiler dependency rewriting.
+Upstream commits 49d040886feab50045c29cfd4d9095be80c2cb41,
+1596622f60c169b83c40fb1b43a1bb002c90caba and
+6c73373f6474fa60171e72b0e7e784347f6fe9fc. The runtime compiler
+relocates IntelliJ classes, so the Gradle plugin and its companion jars
+must use the corresponding relocated references.
+
+diff --git a/prepare/compiler-embeddable/build.gradle.kts b/prepare/compiler-embeddable/build.gradle.kts
+--- a/prepare/compiler-embeddable/build.gradle.kts
++++ b/prepare/compiler-embeddable/build.gradle.kts
+@@ -1,65 +1,24 @@
+ 
+-import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+-
+ description = "Kotlin Compiler (embeddable)"
+ 
+-buildscript {
+-    repositories {
+-        jcenter()
+-    }
+-
+-    dependencies {
+-        classpath("com.github.jengelman.gradle.plugins:shadow:${property("versions.shadow")}")
+-    }
+-}
+-
+ plugins {
+     `java`
+ }
+ 
+-val compilerJar by configurations.creating
+-
+-val kotlinEmbeddableRootPackage = "org.jetbrains.kotlin"
+-
+-val packagesToRelocate =
+-        listOf(
+-//               "com.intellij",
+-               "com.google",
+-               "com.sampullara",
+-               "org.apache",
+-               "org.jdom",
+-               "org.picocontainer",
+-               "jline",
+-               "gnu",
+-               "javax.inject",
+-               "org.fusesource")
+-
+ dependencies {
+-    val compile by configurations
+-
+-    compilerJar(projectRuntimeJar(":kotlin-compiler"))
+-
+-    compile(project(":kotlin-stdlib"))
+-    compile(project(":kotlin-script-runtime"))
+-    compile(project(":kotlin-reflect"))
++    runtime(project(":kotlin-stdlib"))
++    runtime(project(":kotlin-script-runtime"))
++    runtime(project(":kotlin-reflect"))
+ }
+ 
+ noDefaultJar()
+ 
+-runtimeJar(task<ShadowJar>("embeddable")) {
+-    destinationDir = File(buildDir, "libs")
+-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+-//    dependsOn(":kotlin-compiler:proguard")
+-    from(compilerJar)
+-    relocate("com.google.protobuf", "org.jetbrains.kotlin.protobuf")
+-    packagesToRelocate.forEach {
+-        relocate(it, "$kotlinEmbeddableRootPackage.$it")
+-    }
+-    relocate("org.fusesource", "$kotlinEmbeddableRootPackage.org.fusesource") {
+-        // TODO: remove "it." after #KT-12848 get addressed
+-        exclude("org.fusesource.jansi.internal.CLibrary")
+-    }
+-}
++// dummy is used for rewriting dependencies to the shaded packages in the embeddable compiler
++compilerDummyJar(compilerDummyForDependenciesRewriting("compilerDummy") {
++    classifier = "dummy"
++})
++
++runtimeJar(embeddableCompiler())
+ 
+ sourcesJar()
+ javadocJar()
+diff --git a/compiler/compiler-runner/build.gradle.kts b/compiler/compiler-runner/build.gradle.kts
+--- a/compiler/compiler-runner/build.gradle.kts
++++ b/compiler/compiler-runner/build.gradle.kts
+@@ -1,4 +1,6 @@
+ 
++import org.gradle.jvm.tasks.Jar
++
+ description = "Compiler runner + daemon client"
+ 
+ apply { plugin("kotlin") }
+@@ -13,6 +15,7 @@
+     compileOnly(project(":compiler:daemon-common"))
+     compile(project(":kotlin-daemon-client"))
+     compileOnly(project(":compiler:util"))
++    runtime(projectRuntimeJar(":kotlin-compiler-embeddable"))
+ }
+ 
+ sourceSets {
+@@ -20,10 +23,13 @@
+     "test" {}
+ }
+ 
+-runtimeJar {
++val jar: Jar by tasks
++jar.apply {
+     from(getSourceSetsFrom(":kotlin-daemon-client")["main"].output.classesDirs)
+     from(getSourceSetsFrom(":compiler:daemon-common")["main"].output.classesDirs)
+ }
++
++runtimeJar(rewriteDepsToShadedCompiler(jar))
+ sourcesJar()
+ javadocJar()
+ 
+diff --git a/libraries/tools/kotlin-gradle-plugin/build.gradle b/libraries/tools/kotlin-gradle-plugin/build.gradle
+--- a/libraries/tools/kotlin-gradle-plugin/build.gradle
++++ b/libraries/tools/kotlin-gradle-plugin/build.gradle
+@@ -26,10 +26,11 @@
+     compile project(':kotlin-gradle-plugin-api')
+     compileOnly project(':compiler')
+     compileOnly project(':compiler:incremental-compilation-impl')
++    compileOnly project(':compiler:daemon')
+ 
+     compile project(':kotlin-stdlib')
+-    compile project(':kotlin-build-common')
+-    compile project(':kotlin-compiler-runner')
++    compileOnly project(':kotlin-build-common')
++    compileOnly project(':kotlin-compiler-runner')
+     compileOnly project(':kotlin-annotation-processing')
+     compileOnly project(':kotlin-annotation-processing-gradle')
+ 
+@@ -38,10 +39,12 @@
+ 
+     runtime project(path: ':kotlin-compiler-embeddable', configuration: "runtimeJar")
+     runtime project(path: ':kotlin-annotation-processing-gradle', configuration: "runtimeJar")
++    runtime project(path: ':kotlin-compiler-runner', configuration: 'runtimeJar')
+ 
+ 
+     testCompileOnly project(':compiler')
+     testCompile project (path: ':kotlin-build-common', configuration: 'tests-jar')
++    testCompile project(':kotlin-compiler-runner')
+     testCompile project(':kotlin-test::kotlin-test-junit')
+     testCompile "junit:junit:4.12"
+     testCompileOnly project(':kotlin-annotation-processing')
+@@ -79,6 +82,8 @@
+     manifestAttributes(manifest, project)
+ }
+ 
++ArtifactsKt.runtimeJar(project, EmbeddableKt.rewriteDepsToShadedCompiler(project, jar, {}), {})
++
+ artifacts {
+     archives sourcesJar
+     archives javadocJar
+diff --git a/libraries/tools/kotlin-annotation-processing/build.gradle.kts b/libraries/tools/kotlin-annotation-processing/build.gradle.kts
+--- a/libraries/tools/kotlin-annotation-processing/build.gradle.kts
++++ b/libraries/tools/kotlin-annotation-processing/build.gradle.kts
+@@ -1,17 +1,9 @@
+ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
++import org.gradle.api.internal.artifacts.publish.ArchivePublishArtifact
++import org.gradle.jvm.tasks.Jar
+ 
+ description = "Annotation Processor wrapper for Kotlin"
+ 
+-buildscript {
+-    repositories {
+-        jcenter()
+-    }
+-
+-    dependencies {
+-        classpath("com.github.jengelman.gradle.plugins:shadow:${property("versions.shadow")}")
+-    }
+-}
+-
+ apply { plugin("kotlin") }
+ 
+ val packedJars by configurations.creating
+@@ -23,16 +15,24 @@
+     testCompile(gradleApi())
+     testCompile(commonDep("junit:junit"))
+     packedJars(project(":kotlin-annotation-processing")) { isTransitive = false }
++    runtime(projectRuntimeJar(":kotlin-compiler-embeddable"))
+ }
+ 
+ projectTest {
+     workingDir = projectDir
+ }
+ 
+-runtimeJar(task<ShadowJar>("shadowJar")) {
+-    from(packedJars)
+-    from(the<JavaPluginConvention>().sourceSets.getByName("main").output)
++val jar: Jar by tasks
++jar.apply {
++    classifier = "base"
+ }
++
++runtimeJar(rewriteDepsToShadedCompiler(
++        task<ShadowJar>("shadowJar")  {
++            from(packedJars)
++            from(the<JavaPluginConvention>().sourceSets.getByName("main").output)
++        }
++))
+ sourcesJar()
+ javadocJar()
+ 
+diff --git a/libraries/tools/kotlin-allopen/build.gradle b/libraries/tools/kotlin-allopen/build.gradle
+--- a/libraries/tools/kotlin-allopen/build.gradle
++++ b/libraries/tools/kotlin-allopen/build.gradle
+@@ -19,28 +19,16 @@
+     compileOnly gradleApi()
+ }
+ 
+-def originalSrc = "$kotlin_root/plugins/allopen/allopen-cli/src"
+-//def targetSrc = file("$buildDir/allopen-target-src")
+-//
+-//task preprocessSources(type: Copy) {
+-//    from originalSrc
+-//    into targetSrc
+-//    filter { it.replaceAll('(?<!\\.)com\\.intellij', 'org.jetbrains.kotlin.com.intellij') }
+-//}
+-
+-//sourceSets.main.java.srcDirs += originalSrc
+-
+-//compileKotlin.dependsOn preprocessSources
+-
+ evaluationDependsOn(":kotlin-allopen-compiler-plugin")
+ 
+ jar {
+-//    from(originalSrc) { include("META-INF/**") }
+     from(project(":kotlin-allopen-compiler-plugin").sourceSets.main.output.classesDirs)
+     from(project(":kotlin-allopen-compiler-plugin").sourceSets.main.output.resourcesDir)
+     manifestAttributes(manifest, project)
+ }
+ 
++ArtifactsKt.runtimeJar(project, EmbeddableKt.rewriteDepsToShadedCompiler(project, jar, {}), {})
++
+ artifacts {
+     archives sourcesJar
+     archives javadocJar
+diff --git a/libraries/tools/kotlin-noarg/build.gradle b/libraries/tools/kotlin-noarg/build.gradle
+--- a/libraries/tools/kotlin-noarg/build.gradle
++++ b/libraries/tools/kotlin-noarg/build.gradle
+@@ -25,28 +25,16 @@
+     compileOnly gradleApi()
+ }
+ 
+-def originalSrc = "$kotlin_root/plugins/noarg/noarg-cli/src"
+-//def targetSrc = file("$buildDir/noarg-target-src")
+-//
+-//task preprocessSources(type: Copy) {
+-//    from originalSrc
+-//    into targetSrc
+-//    filter { it.replaceAll('(?<!\\.)com\\.intellij', 'org.jetbrains.kotlin.com.intellij') }
+-//}
+-
+-//sourceSets.main.java.srcDirs += originalSrc
+-
+-//compileKotlin.dependsOn preprocessSources
+-
+ evaluationDependsOn(":kotlin-noarg-compiler-plugin")
+ 
+ jar {
+-//    from(originalSrc) { include("META-INF/**") }
+     from(project(":kotlin-noarg-compiler-plugin").sourceSets.main.output.classesDirs)
+     from(project(":kotlin-noarg-compiler-plugin").sourceSets.main.output.resourcesDir)
+     manifestAttributes(manifest, project)
+ }
+ 
++ArtifactsKt.runtimeJar(project, EmbeddableKt.rewriteDepsToShadedCompiler(project, jar, {}), {})
++
+ artifacts {
+     archives sourcesJar
+     archives javadocJar
+diff --git a/libraries/tools/kotlin-sam-with-receiver/build.gradle b/libraries/tools/kotlin-sam-with-receiver/build.gradle
+--- a/libraries/tools/kotlin-sam-with-receiver/build.gradle
++++ b/libraries/tools/kotlin-sam-with-receiver/build.gradle
+@@ -25,28 +25,16 @@
+     compileOnly gradleApi()
+ }
+ 
+-def originalSrc = "$kotlin_root/plugins/sam-with-receiver/sam-with-receiver-cli/src"
+-//def targetSrc = file("$buildDir/sam-with-receiver-target-src")
+-//
+-//task preprocessSources(type: Copy) {
+-//    from originalSrc
+-//    into targetSrc
+-//    filter { it.replaceAll('(?<!\\.)com\\.intellij', 'org.jetbrains.kotlin.com.intellij') }
+-//}
+-
+-//sourceSets.main.java.srcDirs += originalSrc
+-
+-//compileKotlin.dependsOn preprocessSources
+-
+ evaluationDependsOn(":kotlin-sam-with-receiver-compiler-plugin")
+ 
+ jar {
+-//    from(originalSrc) { include("META-INF/**") }
+     from(project(":kotlin-sam-with-receiver-compiler-plugin").sourceSets.main.output.classesDirs)
+     from(project(":kotlin-sam-with-receiver-compiler-plugin").sourceSets.main.output.resourcesDir)
+     manifestAttributes(manifest, project)
+ }
+ 
++ArtifactsKt.runtimeJar(project, EmbeddableKt.rewriteDepsToShadedCompiler(project, jar, {}), {})
++
+ artifacts {
+     archives sourcesJar
+     archives javadocJar
+diff --git a/buildSrc/build.gradle.kts b/buildSrc/build.gradle.kts
+--- a/buildSrc/build.gradle.kts
++++ b/buildSrc/build.gradle.kts
+@@ -2,6 +2,7 @@
+ buildscript {
+     val buildSrcKotlinVersion: String by extra(findProperty("buildSrc.kotlin.version")?.toString() ?: embeddedKotlinVersion)
+     extra["buildSrcKotlinRepo"] = findProperty("buildSrc.kotlin.repo")
++    extra["versions.shadow"] = "2.0.1"
+ 
+     repositories {
+         extra["buildSrcKotlinRepo"]?.let {
+@@ -37,6 +38,7 @@
+ 
+ dependencies {
+     compile(files("../dependencies/native-platform-uberjar.jar"))
++    compile("com.github.jengelman.gradle.plugins:shadow:${property("versions.shadow")}")
+ //    compile("net.rubygrapefruit:native-platform:0.14")
+     // TODO: adding the dep to the plugin breaks the build unexpectedly, resolve and uncomment
+ //    compile("org.jetbrains.kotlin:kotlin-gradle-plugin:${rootProject.extra["bootstrap_kotlin_version"]}")
+diff --git a/buildSrc/src/main/kotlin/artifacts.kt b/buildSrc/src/main/kotlin/artifacts.kt
+--- a/buildSrc/src/main/kotlin/artifacts.kt
++++ b/buildSrc/src/main/kotlin/artifacts.kt
+@@ -9,6 +9,7 @@
+ import org.gradle.api.artifacts.Dependency
+ import org.gradle.api.file.DuplicatesStrategy
+ import org.gradle.api.file.FileCollection
++import org.gradle.api.internal.artifacts.publish.ArchivePublishArtifact
+ import org.gradle.api.plugins.BasePluginConvention
+ import org.gradle.api.plugins.JavaPluginConvention
+ import org.gradle.api.tasks.javadoc.Javadoc
+@@ -70,6 +71,9 @@
+     val buildVersionCfg = configurations.create("buildVersion")
+     dependencies.add(buildVersionCfg.name, dependencies.project(":prepare:build.version", configuration = "buildVersion"))
+     extra["runtimeJarTask"] = task
++    tasks.findByName("jar")?.let { defaultJarTask ->
++        configurations.getOrCreate("archives").artifacts.removeAll { (it as? ArchivePublishArtifact)?.archiveTask?.let { it == defaultJarTask } ?: false }
++    }
+     return task.apply {
+         setupPublicJar()
+         from(buildVersionCfg) { into("META-INF") }
+diff --git a/buildSrc/src/main/kotlin/embeddable.kt b/buildSrc/src/main/kotlin/embeddable.kt
+--- /dev/null
++++ b/buildSrc/src/main/kotlin/embeddable.kt
+@@ -0,0 +1,130 @@
++@file:Suppress("unused") // usages in build scripts are not tracked properly
++
++import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
++import org.gradle.api.GradleException
++import org.gradle.api.Project
++import org.gradle.api.file.DuplicatesStrategy
++import org.gradle.api.tasks.bundling.Zip
++import org.gradle.jvm.tasks.Jar
++import org.gradle.kotlin.dsl.task
++import org.gradle.kotlin.dsl.*
++
++val kotlinEmbeddableRootPackage = "org.jetbrains.kotlin"
++
++val packagesToRelocate =
++        listOf( "com.intellij",
++                "com.google",
++                "com.sampullara",
++                "org.apache",
++                "org.jdom",
++                "org.picocontainer",
++                "jline",
++                "gnu",
++                "org.fusesource")
++
++// The shaded compiler "dummy" is used to rewrite dependencies in projects that are used with the embeddable compiler
++// on the runtime and use some shaded dependencies from the compiler
++// To speed-up rewriting process we want to have this dummy as small as possible.
++// But due to the shadow plugin bug (https://github.com/johnrengelman/shadow/issues/262) it is not possible to use
++// packagesToRelocate list to for the include list. Therefore the exclude list has to be created.
++val packagesToExcludeFromDummy =
++        listOf("org/jetbrains/kotlin/**",
++               "org/intellij/lang/annotations/**",
++               "org/jetbrains/jps/**",
++               "META-INF/**",
++               "com/sun/jna/**",
++               "com/thoughtworks/xstream/**",
++               "javaslang/**",
++               "*.proto",
++               "messages/**",
++               "net/sf/cglib/**",
++               "one/util/streamex/**",
++               "org/iq80/snappy/**",
++               "org/jline/**",
++               "org/json/**",
++               "org/xmlpull/**",
++               "*.txt")
++
++private fun ShadowJar.configureEmbeddableCompilerRelocation(withJavaxInject: Boolean = true) {
++    relocate("com.google.protobuf", "org.jetbrains.kotlin.protobuf")
++    packagesToRelocate.forEach {
++        relocate(it, "$kotlinEmbeddableRootPackage.$it")
++    }
++    if (withJavaxInject) {
++        relocate("javax.inject", "$kotlinEmbeddableRootPackage.javax.inject")
++    }
++    relocate("org.fusesource", "$kotlinEmbeddableRootPackage.org.fusesource") {
++        // TODO: remove "it." after #KT-12848 get addressed
++        exclude("org.fusesource.jansi.internal.CLibrary")
++    }
++}
++
++private fun Project.compilerShadowJar(taskName: String, body: ShadowJar.() -> Unit): Jar {
++
++    val compilerJar = configurations.getOrCreate("compilerJar")
++    dependencies.add(compilerJar.name, dependencies.project(":kotlin-compiler", configuration = "runtimeJar"))
++
++    return task<ShadowJar>(taskName) {
++        destinationDir = File(buildDir, "libs")
++        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
++        from(compilerJar)
++        body()
++    }
++}
++
++fun Project.embeddableCompiler(taskName: String = "embeddable", body: ShadowJar.() -> Unit = {}): Jar =
++        compilerShadowJar(taskName) {
++            configureEmbeddableCompilerRelocation()
++            body()
++        }
++
++fun Project.compilerDummyForDependenciesRewriting(taskName: String = "compilerDummy", body: ShadowJar.() -> Unit = {}): Jar =
++        compilerShadowJar(taskName) {
++            exclude(packagesToExcludeFromDummy)
++            body()
++        }
++
++const val COMPILER_DUMMY_JAR_CONFIGURATION_NAME = "compilerDummyJar"
++
++fun Project.compilerDummyJar(task: Jar, body: Jar.() -> Unit = {}) {
++    task.body()
++    addArtifact(COMPILER_DUMMY_JAR_CONFIGURATION_NAME, task, task)
++}
++
++fun Project.embeddableCompilerDummyForDependenciesRewriting(taskName: String = "embeddable", body: Jar.() -> Unit = {}): Jar {
++    val compilerDummyJar = configurations.getOrCreate("compilerDummyJar")
++    dependencies.add(compilerDummyJar.name,
++                     dependencies.project(":kotlin-compiler-embeddable", configuration = COMPILER_DUMMY_JAR_CONFIGURATION_NAME))
++
++    return task<ShadowJar>(taskName) {
++        destinationDir = File(buildDir, "libs")
++        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
++        from(compilerDummyJar)
++        configureEmbeddableCompilerRelocation(withJavaxInject = false)
++        body()
++    }
++}
++
++fun Project.rewriteDepsToShadedJar(originalJarTask: Jar, shadowJarTask: Zip, body: Jar.() -> Unit = {}): Jar {
++    val originalFiles by lazy {
++        val jarContents = zipTree(originalJarTask.outputs.files.singleFile).files
++        val basePath = jarContents.find { it.name == "MANIFEST.MF" }?.parentFile?.parentFile ?: throw GradleException("cannot determine the jar root dir")
++        jarContents.map { it.relativeTo(basePath).path }.toSet()
++    }
++    return task<Jar>("rewrittenDepsJar") {
++        originalJarTask.apply {
++            classifier = "original"
++        }
++        shadowJarTask.apply {
++            dependsOn(originalJarTask)
++            from(originalJarTask)// { include("**") }
++            classifier = "shadow"
++        }
++        dependsOn(shadowJarTask)
++        from(project.zipTree(shadowJarTask.outputs.files.singleFile)) { include { originalFiles.any { originalFile -> it.file.canonicalPath.endsWith(originalFile) } } }
++        body()
++    }
++}
++
++fun Project.rewriteDepsToShadedCompiler(originalJarTask: Jar, body: Jar.() -> Unit = {}): Jar =
++        rewriteDepsToShadedJar(originalJarTask, embeddableCompilerDummyForDependenciesRewriting(), body)

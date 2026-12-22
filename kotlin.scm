@@ -6496,18 +6496,18 @@ The plugin resolves the documentation engine only when its task runs.")
 by the Kotlin 1.1.60 IntelliJ integration.")
     (license license:asl2.0)))
 
-(define-public kotlin-1.1.60
-  (release-package-by-inheriting-kotlin-package kotlin-1.1.51-compiler
-    "1.1.60" "0il3b3bh24cvj06ajarlxi67x622zlhs3aw3d0x5sjiixasj6lh1"
-    '("patches/kotlin-1.1.60-offline-build-scan.patch"
-      "patches/kotlin-1.1.60-skip-android.patch"
-      "patches/kotlin-1.1.60-gradle-no-android.patch")
-    #:bootstrap-package kotlin-1.1.51
+(define* (kotlin-gradle-build-package version hash bootstrap-package
+                                     #:key commit (patches '()))
+  (define bootstrap-version (package-version bootstrap-package))
+  (define base-package
+    (release-package-by-inheriting-kotlin-package kotlin-1.1.51-compiler
+    version hash patches
+    #:bootstrap-package bootstrap-package
     #:set-native-inputs (lambda (inherited-inputs)
                           (modify-inputs inherited-inputs
                             (replace "gradle" gradle-package-with-kotlin-dsl)
                             (replace "kotlin-gradle-plugin-bootstrap"
-                              kotlin-1.1.51)
+                              bootstrap-package)
                             (append java-javaslang-2.0.6
                                     java-jsr305
                                     intellij-kotlin-sdk-172
@@ -6543,6 +6543,13 @@ by the Kotlin 1.1.60 IntelliJ integration.")
                             (copy-recursively
                              (canonicalize-path (getenv "KOTLIN_BOOTSTRAP_MAVEN_REPO"))
                              repo)
+                            ,@(if commit
+                                  '((copy-recursively
+                                     (canonicalize-path
+                                      (string-append (assoc-ref inputs "bootstrap-support")
+                                                     "/lib/m2"))
+                                     repo))
+                                  '())
                             (for-each
                              (lambda (input)
                                (copy-recursively
@@ -6573,11 +6580,14 @@ by the Kotlin 1.1.60 IntelliJ integration.")
                                 (format port "~%buildSrc.kotlin.version=1.1.51~%buildSrc.kotlin.repo=~a~%" repo)))
                             (call-with-port (open-file "gradle.properties" "a")
                               (lambda (port)
-                                (format port "~%build.number=1.1.60~%bootstrap.kotlin.version=1.1.51~%bootstrap.kotlin.repo=~a~%" repo)))
+                                (format port ,(string-append "~%build.number=" version
+                                                             "~%bootstrap.kotlin.version=" bootstrap-version
+                                                             "~%bootstrap.kotlin.repo=~a~%")
+                                        repo)))
                             ;; Apply the version substitution from TeamCityBuild.xml.
                             (substitute* "core/util.runtime/src/org/jetbrains/kotlin/config/KotlinCompilerVersion.java"
                               (("VERSION = \"@snapshot@\"")
-                               "VERSION = \"1.1.60\""))
+                               ,(string-append "VERSION = \"" version "\"")))
                             (substitute* "gradle.properties"
                               (("^(org\\.gradle\\.jvmargs=.*)\n" _ args)
                                (string-append args
@@ -6720,7 +6730,7 @@ by the Kotlin 1.1.60 IntelliJ integration.")
                         (lambda* (#:key outputs #:allow-other-keys)
                           (let* ((lib (string-append (assoc-ref outputs "out") "/lib"))
                                  (repo (string-append lib "/m2"))
-                                 (version "1.1.60"))
+                                 (version ,version))
                             (copy-recursively "build/repo" repo)
                             ;; Fixed-version consumers resolve the original POMs
                             ;; and artifacts without mutable Maven metadata.
@@ -6734,5 +6744,57 @@ by the Kotlin 1.1.60 IntelliJ integration.")
                             (copy-file
                              (string-append lib "/sam-with-receiver-compiler-plugin.jar")
                              (string-append lib "/kotlin-sam-with-receiver-compiler-plugin.jar")))))))))
+  (if commit
+      (package
+        (inherit base-package)
+        (source
+         (origin
+           (inherit (package-source base-package))
+           (method git-fetch)
+           (uri (git-reference
+                 (url "https://github.com/JetBrains/kotlin.git")
+                 (commit commit)))
+           (file-name (git-file-name "kotlin" version))))
+        (native-inputs
+         (cons `("bootstrap-support" ,kotlin-1.1.51)
+               (package-native-inputs base-package))))
+      base-package))
 
-kotlin-1.1.60
+(define-public kotlin-1.1.60
+  (kotlin-gradle-build-package
+   "1.1.60" "0il3b3bh24cvj06ajarlxi67x622zlhs3aw3d0x5sjiixasj6lh1"
+   kotlin-1.1.51
+   #:patches '("patches/kotlin-1.1.60-offline-build-scan.patch"
+               "patches/kotlin-1.1.60-skip-android.patch"
+               "patches/kotlin-1.1.60-gradle-no-android.patch")))
+
+(define-public kotlin-1.2.0-dev-20
+  (kotlin-gradle-build-package
+   "1.2.0-dev-20" "0pvc74w5d3gqv5fblf3fgaycx8xbvhpmyfg71qsj6mk4zbynrvgh"
+   kotlin-1.1.60
+   #:commit "5c2962e19552e0ed3121ca6ec9e5f8eabe8b17c7"
+   #:patches '("patches/kotlin-1.2-bootstrap-relocation.patch"
+               "patches/kotlin-1.2-bootstrap-js-jre9.patch")))
+
+(define-public kotlin-1.2.0-dev-33
+  (kotlin-gradle-build-package
+   "1.2.0-dev-33" "0qiv233rglx9q70dzfhqpbwd6i8h282hd0p6hkpf4v8xi9zk7rkd"
+   kotlin-1.2.0-dev-20
+   #:commit "71e97e32e0bb285851780a844efc60f2751bcea7"
+   #:patches '("patches/kotlin-1.2-bootstrap-relocation.patch"
+               "patches/kotlin-1.2-bootstrap-js-jre9.patch")))
+
+(define-public kotlin-1.2.0-dev-102
+  (kotlin-gradle-build-package
+   "1.2.0-dev-102" "11qgjhb9cpdj874afb6dlwl9zdfa1ld2hbapasywbmhzalhr20a1"
+   kotlin-1.2.0-dev-33
+   #:commit "748dbc382ca5efb8e4b876cbb6d7df7d90c1399d"
+   #:patches '("patches/kotlin-1.2-bootstrap-relocation.patch")))
+
+(define-public kotlin-1.2.0
+  (kotlin-gradle-build-package
+   "1.2.0" "0dys67lp9hb2qqs48s4dcmhh1gkpdh6kkza17b4qnd8pindww481"
+   kotlin-1.2.0-dev-102
+   #:commit "9bfc3402fe8817edbee83dddda5c0a7a8cef43d1"))
+
+kotlin-1.2.0

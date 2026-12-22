@@ -1,0 +1,1759 @@
+diff --git a/build.gradle.kts b/build.gradle.kts
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -34,15 +34,9 @@
+ }
+ 
+ plugins {
+-    `build-scan`
+     idea
+ }
+ 
+-buildScan {
+-    setLicenseAgreementUrl("https://gradle.com/terms-of-service")
+-    setLicenseAgree("yes")
+-}
+-
+ val configuredJdks: List<JdkId> =
+         getConfiguredJdks().also {
+             it.forEach {
+@@ -403,14 +397,6 @@
+                   "idea-plugin-additional-tests")
+     }
+ 
+-    "android-tests" {
+-        dependsOn("dist")
+-        dependsOn(":plugins:android-extensions-ide:test",
+-                  ":idea:idea-android:test",
+-                  ":kotlin-annotation-processing:test",
+-                  ":compiler:android-tests:test")
+-    }
+-
+     "plugins-tests" {
+         dependsOn("dist")
+         dependsOn(":plugins:plugins-tests:test",
+diff --git a/build.xml b/build.xml
+--- a/build.xml
++++ b/build.xml
+@@ -21,6 +21,7 @@
+     <property name="protobuf.jar" value="${basedir}/dependencies/protobuf-2.6.1.jar"/>
+     <property name="javax.inject.jar" value="${basedir}/lib/javax.inject.jar"/>
+     <property name="gradle.logging.level" value=""/>
++    <property name="gradle.executable" value="gradle"/>
+ 
+     <property environment="env"/>
+     <property name="tools.jar" value="${env.JDK_18}/lib/tools.jar"/>
+@@ -61,15 +62,17 @@
+         <pathelement location="${tools.jar}"/>
+ 
+         <fileset dir="${basedir}/lib" includes="**/*.jar"/>
+-        <fileset dir="${dependencies}" includes="jline3.jar"/>
++        <fileset dir="${dependencies}/jline3" includes="*.jar"/>
+         <fileset dir="${dependencies}" includes="jansi.jar"/>
+         <fileset dir="${dependencies}" includes="javaslang-2.0.6.jar"/>
++        <fileset dir="${dependencies}" includes="jansi-native.jar"/>
+         <fileset dir="${dependencies}" includes="json-org.jar"/>
+         <fileset dir="${dependencies}" includes="kotlinx-coroutines-core.jar"/>
+         <fileset dir="${basedir}/ideaSDK/jps" includes="jps-model.jar"/>
+     </path>
+ 
+-    <typedef resource="org/jetbrains/kotlin/ant/antlib.xml" classpath="${bootstrap.compiler.home}/lib/kotlin-ant.jar"/>
++    <taskdef name="kotlinc" classname="org.jetbrains.kotlin.ant.Kotlin2JvmTask" classpath="${bootstrap.compiler.home}/lib/kotlin-ant.jar"/>
++    <typedef name="withKotlin" classname="org.jetbrains.kotlin.ant.KotlinCompilerAdapter" classpath="${bootstrap.compiler.home}/lib/kotlin-ant.jar"/>
+ 
+     <path id="javac2.classpath">
+         <pathelement location="${idea.sdk}/lib/javac2.jar"/>
+@@ -83,6 +86,7 @@
+         <include name="core/descriptors/src"/>
+         <include name="core/deserialization/src"/>
+         <include name="core/util.runtime/src"/>
++        <include name="core/script.runtime/src"/>
+         <include name="compiler/backend/src"/>
+         <include name="compiler/backend-common/src"/>
+         <include name="compiler/ir/backend.common/src"/>
+@@ -385,25 +389,26 @@
+                 </fileset>
+ 
+                 <zipgroupfileset dir="${basedir}/lib" includes="*.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/annotations.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/asm-all.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/guava-21.0.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/intellij-annotations.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/asm-6.0.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/guava-20.0.jar"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/intellij-core.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/jdom.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
++                <zipfileset src="${basedir}/ideaSDK/core/jdom-1.1.3.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/jna.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/log4j.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
++                <zipfileset src="${basedir}/ideaSDK/core/java-log4j-1.2-api.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/picocontainer.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/snappy-in-java-0.5.1.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/snappy-0.4.jar"/>
+                 <zipfileset src="${basedir}/ideaSDK/core/streamex-0.6.2.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/trove4j.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/xpp3-1.1.4-min.jar"/>
+-                <zipfileset src="${basedir}/ideaSDK/core/xstream-1.4.8.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/jetbrains-trove4j.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/xpp3-1.1.4.jar"/>
++                <zipfileset src="${basedir}/ideaSDK/core/xstream.jar"/>
+                 <zipfileset src="${idea.sdk}/lib/jna-platform.jar"/>
+                 <zipfileset src="${idea.sdk}/lib/oromatcher.jar" excludes="META-INF/jb/** META-INF/LICENSE"/>
+                 <zipfileset src="${idea.sdk}/jps/jps-model.jar" excludes="META-INF/services/**"/>
+-                <zipfileset src="${dependencies}/jline3.jar"/>
++                <zipgroupfileset dir="${dependencies}/jline3" includes="*.jar"/>
+                 <zipfileset src="${dependencies}/jansi.jar"/>
+                 <zipfileset src="${dependencies}/javaslang-2.0.6.jar"/>
++                <zipfileset src="${dependencies}/jansi-native.jar"/>
+                 <zipfileset src="${dependencies}/json-org.jar"/>
+                 <zipfileset src="${protobuf.jar}"/>
+                 <zipfileset src="${dependencies}/kotlinx-coroutines-core.jar"/>
+@@ -437,7 +442,7 @@
+ 
+     <target name="compiler-fork">
+         <local name="jvmargs" />
+-        <condition property="jvmargs" value="${compiler.ant.fork.jvmargs}" else="">
++        <condition property="jvmargs" value="${compiler.ant.fork.jvmargs}" else="-Xmx1536m">
+             <isset property="compiler.ant.fork.jvmargs" />
+         </condition>
+ 
+@@ -452,6 +457,8 @@
+             </classpath>
+             <arg line="-Dbootstrap.or.local.build=${bootstrap.or.local.build}" />
+             <arg line="-Dbuild.number=${build.number}" />
++            <arg line="-Dbootstrap.compiler.home=${bootstrap.compiler.home}" />
++            <arg line="-Dshrink=${shrink}" />
+             <arg line="-f" />
+             <arg line="build.xml" />
+             <arg line="compiler" />
+@@ -462,9 +469,11 @@
+         <cleandir dir="${output}/classes/compiler"/>
+ 
+         <javac2 destdir="${output}/classes/compiler" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
++                instrumentNotNull="false"
+                 source="${java.target}" target="${java.target}">
+             <withKotlin modulename="kotlin-compiler">
+                 <compilerarg value="-version"/>
++                <compilerarg value="-Xallow-kotlin-package"/>
+             </withKotlin>
+             <skip pattern="kotlin/Metadata"/>
+             <src refid="compilerSources.path"/>
+@@ -551,6 +560,7 @@
+         <cleandir dir="${output}/classes/kotlin-build-common-test"/>
+ 
+         <javac2 destdir="${output}/classes/kotlin-build-common-test" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
++                instrumentNotNull="false"
+                 source="${java.target}" target="${java.target}">
+             <withKotlin modulename="kotlin-build-common"/>
+             <skip pattern="kotlin/Metadata"/>
+@@ -824,6 +834,7 @@
+     <target name="ant-tools">
+         <cleandir dir="${output}/classes/ant"/>
+         <javac2 destdir="${output}/classes/ant" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
++                instrumentNotNull="false"
+                 source="${java.target}" target="${java.target}">
+             <withKotlin modulename="kotlin-ant-tools">
+                 <compilerarg value="-version"/>
+@@ -947,27 +958,34 @@
+                 <equals arg1="${build.number}" arg2="snapshot" />
+             </condition>
+ 
+-            <java classname="org.gradle.wrapper.GradleWrapperMain"
+-                  fork="true"
+-                  dir="${basedir}/libraries"
++            <exec executable="${gradle.executable}"
++                  dir="${basedir}"
+                   failonerror="true"
+-                  timeout="4000000"
+-                  maxmemory="400m"
+-                  taskname="gradle">
+-                <classpath>
+-                    <pathelement location="${basedir}/libraries/gradle/wrapper/gradle-wrapper.jar"/>
+-                </classpath>
++                  timeout="4000000">
++                <env key="JAVA_HOME" value="${env.GRADLE_JAVA_HOME}" />
++                <env key="PATH" value="${env.GRADLE_JAVA_HOME}/bin:${env.PATH}" />
++                <env key="CLASSPATH" value="" />
++                <env key="HOME" value="${basedir}/build" />
++                <env key="GRADLE_USER_HOME" value="${basedir}/build/gradle-user-home" />
++                <env key="GRADLE_OPTS" value="-Dorg.gradle.native.dir=${basedir}/build/gradle-native -Duser.home=${basedir}/build --add-modules java.xml.bind" />
++                <env key="KOTLIN_COMPILER_JAVA_HOME" value="${env.JDK_18}" />
++                <env key="KOTLIN_BOOTSTRAP_MAVEN_REPO" value="${env.KOTLIN_BOOTSTRAP_MAVEN_REPO}" />
++                <env key="KOTLIN_MAVEN_WAGON_CONNECTOR_JAR" value="${env.KOTLIN_MAVEN_WAGON_CONNECTOR_JAR}" />
+                 <arg line="@{tasks}" />
+-                <arg line="--no-daemon -Dkotlin.daemon.jvm.options=-Xmx700m -Dkotlin.daemon.verbose=true" />
++                <arg line="--no-daemon -Dkotlin.compiler.execution.strategy=out-of-process -Dkotlin.compiler.java.home=${env.JDK_18} -Dkotlin.daemon.jvm.options=-Xmx700m -Dkotlin.daemon.verbose=true" />
+                 <arg line="${deployVersion}" />
+                 <arg line="${gradle.logging.level}" />
+-            </java>
++            </exec>
+         </sequential>
+     </macrodef>
+ 
+     <target name="gradle-runtime">
+         <run-gradle-build tasks="clean dist publish" />
+ 
++        <copy todir="${kotlin-home}/lib" overwrite="true">
++            <fileset dir="${output}/kotlinc/lib" />
++        </copy>
++
+         <!-- legacy artifact, required for migration on teamcity -->
+         <jar destfile="${output}/kotlin-reflect-sources-for-maven.jar" />
+     </target>
+@@ -983,7 +1001,7 @@
+             depends="gradle-runtime,mock-runtime-for-test"/>
+ 
+     <target name="other-artifacts"
+-            depends="android-extensions-compiler,android-extensions-runtime,allopen-compiler-plugin,noarg-compiler-plugin,sam-with-receiver-compiler-plugin,source-sections-compiler-plugin,annotation-processing,daemon-client,compiler-client-embeddable,kotlin-build-common-test" />
++            depends="allopen-compiler-plugin,noarg-compiler-plugin,sam-with-receiver-compiler-plugin,source-sections-compiler-plugin,annotation-processing,daemon-client,compiler-client-embeddable,kotlin-build-common-test" />
+ 
+     <target name="dist"
+             depends="clean,init,prepare-dist,preloader,runner,serialize-builtins,compiler-fork,compiler-sources,ant-tools,runtime,other-artifacts"
+diff --git a/buildSrc/build.gradle.kts b/buildSrc/build.gradle.kts
+--- a/buildSrc/build.gradle.kts
++++ b/buildSrc/build.gradle.kts
+@@ -32,13 +32,11 @@
+     extra["buildSrcKotlinRepo"]?.let {
+         maven { setUrl(it) }
+     }
+-    maven(url = "https://dl.bintray.com/kotlin/kotlin-dev") // for dex-method-list
+ //    maven { setUrl("https://repo.gradle.org/gradle/libs-releases-local") }
+ }
+ 
+ dependencies {
+     compile(files("../dependencies/native-platform-uberjar.jar"))
+-    compile("com.jakewharton.dex:dex-method-list:2.0.0-alpha")
+ //    compile("net.rubygrapefruit:native-platform:0.14")
+     // TODO: adding the dep to the plugin breaks the build unexpectedly, resolve and uncomment
+ //    compile("org.jetbrains.kotlin:kotlin-gradle-plugin:${rootProject.extra["bootstrap_kotlin_version"]}")
+diff --git a/buildSrc/gradle.properties b/buildSrc/gradle.properties
+--- a/buildSrc/gradle.properties
++++ b/buildSrc/gradle.properties
+@@ -1,7 +1,7 @@
+ org.gradle.daemon=true
+ org.gradle.parallel=false
+ org.gradle.configureondemand=false
+-org.gradle.jvmargs=-Xmx1200m -XX:+CMSClassUnloadingEnabled -XX:+CMSPermGenSweepingEnabled
++org.gradle.jvmargs=-Xmx1200m
+ 
+ #buildSrc.kotlin.repo=https://jcenter.bintray.com
+ #buildSrc.kotlin.version=1.1.50
+diff --git a/compiler/build.gradle.kts b/compiler/build.gradle.kts
+--- a/compiler/build.gradle.kts
++++ b/compiler/build.gradle.kts
+@@ -31,7 +31,6 @@
+         ":kotlin-test:kotlin-test-js",
+         ":kotlin-daemon-client",
+         ":kotlin-preloader",
+-        ":plugins:android-extensions-compiler",
+         ":kotlin-ant",
+         ":kotlin-annotations-jvm")
+ 
+diff --git a/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt b/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt
+--- a/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt
++++ b/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt
+@@ -16,11 +16,63 @@
+ 
+ package org.jetbrains.kotlin.cfg
+ 
+-import javaslang.Tuple2
+ import org.jetbrains.kotlin.descriptors.VariableDescriptor
+ 
+-typealias ImmutableMap<K, V> = javaslang.collection.Map<K, V>
+-typealias ImmutableHashMap<K, V> = javaslang.collection.HashMap<K, V>
++interface ImmutableMap<K, V> {
++    operator fun get(key: K): V?
++    fun put(key: K, value: V): ImmutableMap<K, V>
++    fun removeAll(keys: Iterable<K>): ImmutableMap<K, V>
++    fun keySet(): Set<K>
++    operator fun iterator(): ImmutableMapIterator<K, V>
++}
++
++class ImmutableMapIterator<K, V> internal constructor(private val delegate: Iterator<Pair<K, V>>) {
++    operator fun hasNext(): Boolean = delegate.hasNext()
++    operator fun next(): Pair<K, V> = delegate.next()
++    operator fun iterator(): ImmutableMapIterator<K, V> = this
++
++    fun <R> fold(initial: R, operation: (R, Pair<K, V>) -> R): R {
++        var result = initial
++        while (hasNext()) {
++            result = operation(result, next())
++        }
++        return result
++    }
++}
++
++private class PersistentHashMap<K, V> private constructor(private val entries: kotlin.collections.Map<K, V>) : ImmutableMap<K, V> {
++    override operator fun get(key: K): V? = entries[key]
++
++    override fun put(key: K, value: V): ImmutableMap<K, V> {
++        val copy = java.util.LinkedHashMap(entries)
++        copy.put(key, value)
++        return PersistentHashMap(copy)
++    }
++
++    override fun removeAll(keys: Iterable<K>): ImmutableMap<K, V> {
++        val copy = java.util.LinkedHashMap(entries)
++        for (key in keys) {
++            copy.remove(key)
++        }
++        return PersistentHashMap(copy)
++    }
++
++    override fun keySet(): Set<K> = entries.keys
++
++    override operator fun iterator(): ImmutableMapIterator<K, V> = ImmutableMapIterator(entries.map { it.key to it.value }.iterator())
++
++    override fun equals(other: Any?): Boolean = entries == (other as? PersistentHashMap<*, *>)?.entries
++    override fun hashCode(): Int = entries.hashCode()
++    override fun toString(): String = entries.toString()
++
++    companion object {
++        fun <K, V> empty(): ImmutableMap<K, V> = PersistentHashMap(emptyMap())
++    }
++}
++
++object ImmutableHashMap {
++    fun <K, V> empty(): ImmutableMap<K, V> = PersistentHashMap.empty()
++}
+ 
+ abstract class ControlFlowInfo<S : ControlFlowInfo<S, D>, D : Any>
+ internal constructor(
+@@ -28,7 +80,7 @@
+ ) : ImmutableMap<VariableDescriptor, D> by map, ReadOnlyControlFlowInfo<D> {
+     abstract protected fun copy(newMap: ImmutableMap<VariableDescriptor, D>): S
+ 
+-    override fun put(key: VariableDescriptor, value: D): S = put(key, value, this[key].getOrElse(null as D?))
++    override fun put(key: VariableDescriptor, value: D): S = put(key, value, this[key])
+ 
+     /**
+      * This overload exists just for sake of optimizations: in some cases we've just retrieved the old value,
+@@ -41,7 +93,7 @@
+         return copy(map.put(key, value))
+     }
+ 
+-    override fun getOrNull(variableDescriptor: VariableDescriptor): D? = this[variableDescriptor].getOrElse(null as D?)
++    override fun getOrNull(variableDescriptor: VariableDescriptor): D? = this[variableDescriptor]
+     override fun asMap() = this
+ 
+     fun retainAll(predicate: (VariableDescriptor) -> Boolean): S = copy(map.removeAll(map.keySet().filterNot(predicate)))
+@@ -53,9 +105,6 @@
+     override fun toString() = map.toString()
+ }
+ 
+-operator fun <T> Tuple2<T, *>.component1(): T = _1()
+-operator fun <T> Tuple2<*, T>.component2(): T = _2()
+-
+ interface ReadOnlyControlFlowInfo<D : Any> {
+     fun getOrNull(variableDescriptor: VariableDescriptor): D?
+     // Only used in tests
+diff --git a/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt b/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt
+--- a/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt
++++ b/compiler/frontend.java/src/org/jetbrains/kotlin/config/JvmTarget.kt
+@@ -27,7 +27,7 @@
+         when (this) {
+             JVM_1_6 -> Opcodes.V1_6
+             JVM_1_8 ->
+-                if (java.lang.Boolean.valueOf(System.getProperty("kotlin.test.substitute.bytecode.1.8.to.1.9"))) Opcodes.V1_9 else Opcodes.V1_8
++                if (java.lang.Boolean.valueOf(System.getProperty("kotlin.test.substitute.bytecode.1.8.to.1.9"))) Opcodes.V1_8 + 1 else Opcodes.V1_8
+         }
+     }
+ 
+@@ -42,7 +42,7 @@
+             val platformDescription = values().find { it.bytecodeVersion == bytecodeVersion }?.description ?:
+                    when (bytecodeVersion) {
+                        Opcodes.V1_7 -> "1.7"
+-                       Opcodes.V1_9 -> "1.9"
++                       Opcodes.V1_8 + 1 -> "1.9"
+                        else -> null
+                    }
+ 
+diff --git a/compiler/tests-common/org/jetbrains/kotlin/codegen/CodegenTestCase.java b/compiler/tests-common/org/jetbrains/kotlin/codegen/CodegenTestCase.java
+--- a/compiler/tests-common/org/jetbrains/kotlin/codegen/CodegenTestCase.java
++++ b/compiler/tests-common/org/jetbrains/kotlin/codegen/CodegenTestCase.java
+@@ -440,10 +440,6 @@
+             try {
+                 classFileFactory =
+                         GenerationUtils.compileFiles(myFiles.getPsiFiles(), myEnvironment, getClassBuilderFactory()).getFactory();
+-
+-                if (verifyWithDex() && DxChecker.RUN_DX_CHECKER) {
+-                    DxChecker.check(classFileFactory);
+-                }
+             }
+             catch (Throwable e) {
+                 e.printStackTrace();
+diff --git a/compiler.tests-common/build.gradle.kts b/compiler.tests-common/build.gradle.kts
+--- a/compiler.tests-common/build.gradle.kts
++++ b/compiler.tests-common/build.gradle.kts
+@@ -21,17 +21,17 @@
+     compile(project(":js:js.serializer"))
+     compile(project(":js:js.frontend"))
+     compile(project(":js:js.translator"))
+-    compileOnly(project(":plugins:android-extensions-compiler"))
+     compile(project(":kotlin-test:kotlin-test-jvm"))
+     compile(project(":compiler:tests-common-jvm6"))
+-    compile(project(":android-annotations"))
+     compile(commonDep("junit:junit"))
+     compile(ideaSdkCoreDeps("intellij-core"))
+     compile(ideaSdkDeps("openapi", "idea", "idea_rt"))
+-    compile(preloadedDeps("dx", subdir = "android-5.0/lib"))
+ }
+ 
+ sourceSets {
+-    "main" { java.srcDir("../compiler/tests-common") }
++    "main" {
++        java.srcDir("../compiler/tests-common")
++        java.exclude("**/DxChecker.java")
++    }
+     "test" {}
+ }
+diff --git a/generators/build.gradle.kts b/generators/build.gradle.kts
+--- a/generators/build.gradle.kts
++++ b/generators/build.gradle.kts
+@@ -25,10 +25,8 @@
+     compile(projectTests(":idea:idea-gradle"))
+     compile(projectTests(":idea:idea-maven"))
+     compile(projectTests(":j2k"))
+-    compile(projectTests(":idea:idea-android"))
+     compile(projectTests(":jps-plugin"))
+     compile(projectTests(":plugins:plugins-tests"))
+-    compile(projectTests(":plugins:android-extensions-ide"))
+     compile(projectTests(":kotlin-annotation-processing"))
+     compile(projectTests(":plugins:uast-kotlin"))
+     compile(projectTests(":js:js.tests"))
+@@ -50,7 +48,6 @@
+     testRuntime(ideaPluginDeps("coverage", "jacocoant", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("java-decompiler", plugin = "java-decompiler"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+diff --git a/gradle.properties b/gradle.properties
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -1,7 +1,7 @@
+ org.gradle.daemon=true
+ org.gradle.parallel=false
+ org.gradle.configureondemand=false
+-org.gradle.jvmargs=-Xmx1000m -XX:+CMSClassUnloadingEnabled -XX:+CMSPermGenSweepingEnabled -Duser.country=US
++org.gradle.jvmargs=-Xmx1000m -Duser.country=US
+ 
+ #bootstrap.kotlin.repo=https://dl.bintray.com/kotlin/kotlin-dev
+ #bootstrap.kotlin.version=1.1.50-dev-1451
+diff --git a/idea/build.gradle.kts b/idea/build.gradle.kts
+--- a/idea/build.gradle.kts
++++ b/idea/build.gradle.kts
+@@ -62,14 +62,11 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "testng"))
+ 
+     testRuntime(project(":plugins:kapt3-idea")) { isTransitive = false }
+ 
+     // deps below are test runtime deps, but made test compile to split compilation and running to reduce mem req
+-    testCompile(project(":plugins:android-extensions-compiler"))
+-    testCompile(project(":plugins:android-extensions-ide")) { isTransitive = false }
+     testCompile(project(":allopen-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-allopen-compiler-plugin"))
+     testCompile(project(":noarg-ide-plugin")) { isTransitive = false }
+@@ -77,8 +74,6 @@
+     testCompile(project(":plugins:annotation-based-compiler-plugins-ide-support")) { isTransitive = false }
+     testCompile(project(":sam-with-receiver-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-sam-with-receiver-compiler-plugin"))
+-    testCompile(project(":idea:idea-android")) { isTransitive = false }
+-    testCompile(project(":plugins:lint")) { isTransitive = false }
+     testCompile(project(":plugins:uast-kotlin"))
+ 
+     (rootProject.extra["compilerModules"] as Array<String>).forEach {
+diff --git a/idea/idea-core/build.gradle.kts b/idea/idea-core/build.gradle.kts
+--- a/idea/idea-core/build.gradle.kts
++++ b/idea/idea-core/build.gradle.kts
+@@ -11,7 +11,6 @@
+     compile(project(":j2k"))
+     compile(project(":idea:ide-common"))
+     compile(project(":idea:idea-jps-common"))
+-    compile(project(":plugins:android-extensions-compiler"))
+     compile(ideaSdkCoreDeps("intellij-core", "util"))
+     compile(ideaSdkDeps("openapi", "idea"))
+     compile(ideaPluginDeps("gradle-tooling-api", "gradle", plugin = "gradle"))
+diff --git a/idea/idea-gradle/build.gradle.kts b/idea/idea-gradle/build.gradle.kts
+--- a/idea/idea-gradle/build.gradle.kts
++++ b/idea/idea-gradle/build.gradle.kts
+@@ -23,10 +23,7 @@
+     testCompile(ideaSdkDeps("groovy-all"))
+ 
+     testRuntime(project(":idea:idea-jvm"))
+-    testRuntime(project(":idea:idea-android"))
+     testRuntime(project(":plugins:kapt3-idea"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+-    testRuntime(project(":plugins:lint"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+@@ -40,7 +37,6 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("jacocoant", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+diff --git a/idea/idea-maven/build.gradle.kts b/idea/idea-maven/build.gradle.kts
+--- a/idea/idea-maven/build.gradle.kts
++++ b/idea/idea-maven/build.gradle.kts
+@@ -24,9 +24,6 @@
+     testCompileOnly(ideaPluginDeps("maven", "maven-server-api", plugin = "maven"))
+ 
+     testRuntime(project(":idea:idea-jvm"))
+-    testRuntime(project(":idea:idea-android"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+-    testRuntime(project(":plugins:lint"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+@@ -38,7 +35,6 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("jacocoant", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+diff --git a/j2k/build.gradle.kts b/j2k/build.gradle.kts
+--- a/j2k/build.gradle.kts
++++ b/j2k/build.gradle.kts
+@@ -19,8 +19,6 @@
+     testCompile(commonDep("junit:junit"))
+     testCompile(project(":compiler.tests-common"))
+     testRuntime(project(":idea:idea-jvm"))
+-    testRuntime(project(":idea:idea-android"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+@@ -30,7 +28,6 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "junit"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "testng"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "IntelliLang"))
+diff --git a/libraries/stdlib/build.gradle b/libraries/stdlib/build.gradle
+--- a/libraries/stdlib/build.gradle
++++ b/libraries/stdlib/build.gradle
+@@ -109,12 +109,6 @@
+     }
+ }
+ 
+-task dexMethodCount(type: DexMethodCount) {
+-    from jar
+-    ownPackages = ['kotlin']
+-}
+-assemble.dependsOn(dexMethodCount)
+-
+ compileBuiltinsKotlin {
+     dependsOn ":core:builtins:serialize"
+     kotlinOptions {
+diff --git a/libraries/tools/kotlin-allopen/build.gradle b/libraries/tools/kotlin-allopen/build.gradle
+--- a/libraries/tools/kotlin-allopen/build.gradle
++++ b/libraries/tools/kotlin-allopen/build.gradle
+@@ -16,7 +16,7 @@
+     compileOnly project(path: ':kotlin-compiler-embeddable', configuration: 'runtimeJar')
+     compileOnly project(':kotlin-allopen-compiler-plugin')
+ 
+-    compileOnly 'org.jetbrains.kotlin:gradle-api:1.6'
++    compileOnly gradleApi()
+ }
+ 
+ def originalSrc = "$kotlin_root/plugins/allopen/allopen-cli/src"
+diff --git a/libraries/tools/kotlin-annotation-processing/build.gradle.kts b/libraries/tools/kotlin-annotation-processing/build.gradle.kts
+--- a/libraries/tools/kotlin-annotation-processing/build.gradle.kts
++++ b/libraries/tools/kotlin-annotation-processing/build.gradle.kts
+@@ -19,10 +19,8 @@
+ dependencies {
+     compile(projectDist(":kotlin-stdlib"))
+     compileOnly(project(":kotlin-annotation-processing"))
+-    compileOnly("org.jetbrains.kotlin:gradle-api:1.6")
+-    testCompile("org.jetbrains.kotlin:gradle-api:1.6")
+-    compileOnly("com.android.tools.build:gradle:1.1.0")
+-    testCompile("com.android.tools.build:gradle:1.1.0")
++    compileOnly(gradleApi())
++    testCompile(gradleApi())
+     testCompile(commonDep("junit:junit"))
+     packedJars(project(":kotlin-annotation-processing")) { isTransitive = false }
+ }
+diff --git a/libraries/tools/kotlin-gradle-plugin/build.gradle b/libraries/tools/kotlin-gradle-plugin/build.gradle
+--- a/libraries/tools/kotlin-gradle-plugin/build.gradle
++++ b/libraries/tools/kotlin-gradle-plugin/build.gradle
+@@ -22,34 +22,23 @@
+     maven { url 'https://maven.google.com' }
+ }
+ 
+-configurations {
+-    agp25CompileOnly
+-}
+-
+ dependencies {
+     compile project(':kotlin-gradle-plugin-api')
+     compileOnly project(':compiler')
+     compileOnly project(':compiler:incremental-compilation-impl')
+ 
+     compile project(':kotlin-stdlib')
+-    compile project(':kotlin-android-extensions')
+     compile project(':kotlin-build-common')
+     compile project(':kotlin-compiler-runner')
+     compileOnly project(':kotlin-annotation-processing')
+     compileOnly project(':kotlin-annotation-processing-gradle')
+ 
+-    compileOnly 'com.android.tools.build:gradle:2.0.0'
+-    compileOnly 'org.codehaus.groovy:groovy-all:2.3.9'
+-    compileOnly 'org.jetbrains.kotlin:gradle-api:2.2'
++    compileOnly localGroovy()
++    compileOnly gradleApi()
+ 
+     runtime project(path: ':kotlin-compiler-embeddable', configuration: "runtimeJar")
+     runtime project(path: ':kotlin-annotation-processing-gradle', configuration: "runtimeJar")
+ 
+-    agp25CompileOnly 'com.android.tools.build:gradle:3.0.0-alpha1'
+-    agp25CompileOnly 'org.codehaus.groovy:groovy-all:2.3.9'
+-    agp25CompileOnly gradleApi()
+-    agp25CompileOnly project(':kotlin-annotation-processing')
+-    agp25CompileOnly project(':kotlin-annotation-processing-gradle')
+ 
+     testCompileOnly project(':compiler')
+     testCompile project (path: ':kotlin-build-common', configuration: 'tests-jar')
+@@ -70,26 +59,23 @@
+ compileGroovy.destinationDir = groovyClassesDir
+ sourceSets.main.compileClasspath += files(groovyClassesDir)
+ compileGroovy.classpath = sourceSets.main.compileClasspath - files(groovyClassesDir)
++sourceSets.main.groovy.exclude('**/android/AndroidGradleWrapper.groovy')
++sourceSets.main.kotlin.exclude(
++        '**/AndroidSubplugin.kt', '**/LegacyAndroidAndroidProjectHandler.kt')
+ sourceSets.main.java.srcDirs += sourceSets.main.kotlin.srcDirs
+-
+-sourceSets {
+-    agp25 {
+-        compileClasspath += configurations.compile + configurations.agp25CompileOnly + sourceSets.main.output
+-        compileClasspath += files(groovyClassesDir)
+-    }
+-}
+-
+-compileAgp25Kotlin.dependsOn compileGroovy
++sourceSets.main.java.exclude(
++        '**/AndroidSubplugin.kt', '**/LegacyAndroidAndroidProjectHandler.kt')
+ 
+ processResources {
++    exclude 'META-INF/gradle-plugins/kotlin-android.properties',
++            'META-INF/gradle-plugins/kotlin-android-extensions.properties',
++            'META-INF/gradle-plugins/org.jetbrains.kotlin.android.properties',
++            'META-INF/gradle-plugins/org.jetbrains.kotlin.android.extensions.properties'
+     expand(project.properties)
+ }
+ 
+-jar.dependsOn agp25Classes
+-
+ jar {
+     from compileGroovy.destinationDir
+-    from sourceSets.agp25.output.classesDirs
+     manifestAttributes(manifest, project)
+ }
+ 
+@@ -111,14 +97,6 @@
+             id = 'org.jetbrains.kotlin.jvm'
+             description = displayName = 'Kotlin JVM plugin'
+         }
+-        kotlinAndroidPlugin {
+-            id = 'org.jetbrains.kotlin.android'
+-            description = displayName = 'Kotlin Android plugin'
+-        }
+-        kotlinAndroidExtensionsPlugin {
+-            id = 'org.jetbrains.kotlin.android.extensions'
+-            description = displayName = 'Kotlin Android Extensions plugin'
+-        }
+         kotlinKaptPlugin {
+             id = 'org.jetbrains.kotlin.kapt'
+             description = displayName = 'Kotlin Kapt plugin'
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AnnotationProcessingManager.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AnnotationProcessingManager.kt
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AnnotationProcessingManager.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/AnnotationProcessingManager.kt
+@@ -16,7 +16,6 @@
+ 
+ package org.jetbrains.kotlin.gradle.internal
+ 
+-import com.android.build.gradle.BaseExtension
+ import org.gradle.api.Project
+ import org.gradle.api.UnknownDomainObjectException
+ import org.gradle.api.file.FileCollection
+@@ -47,8 +46,7 @@
+         variantName: String,
+         kotlinOptions: KotlinJvmOptionsImpl?,
+         subpluginEnvironment: SubpluginEnvironment,
+-        tasksProvider: KotlinTasksProvider,
+-        androidProjectHandler: AbstractAndroidProjectHandler<*>?
++        tasksProvider: KotlinTasksProvider
+ ): KotlinCompile? {
+     val kaptExtension = extensions.getByType(KaptExtension::class.java)
+     val kotlinAfterJavaTask: KotlinCompile?
+@@ -73,7 +71,7 @@
+ 
+         kotlinAfterJavaTask.source(kaptManager.generatedKotlinSourceDir)
+         kotlinAfterJavaTask.source(kaptManager.aptOutputDir)
+-        subpluginEnvironment.addSubpluginOptions(this, kotlinAfterJavaTask, javaTask, null, androidProjectHandler, null)
++        subpluginEnvironment.addSubpluginOptions(this, kotlinAfterJavaTask, javaTask, null, null)
+ 
+ //        javaTask.doLast {
+ //            moveGeneratedJavaFilesToCorrespondingDirectories(kaptManager.aptOutputDir)
+@@ -129,8 +127,7 @@
+         private val taskQualifier: String,
+         private val aptFiles: Set<File>,
+         val aptOutputDir: File,
+-        private val aptWorkingDir: File,
+-        private val androidVariant: Any? = null) {
++        private val aptWorkingDir: File) {
+ 
+     private val project = task.project
+     val wrappersDirectory = File(aptWorkingDir, "wrappers")
+@@ -218,7 +215,7 @@
+ 
+     private fun appendAdditionalComplerArgs() {
+         val kaptExtension = project.extensions.getByType(KaptExtension::class.java)
+-        val args = kaptExtension.getAdditionalArgumentsForJavac(project, androidVariant, getAndroidExtension())
++        val args = kaptExtension.getAdditionalArgumentsForJavac(project, null, null)
+         if (args.isEmpty()) return
+ 
+         javaTask.modifyCompilerArguments { list ->
+@@ -257,14 +254,6 @@
+         }
+     }
+ 
+-    private fun getAndroidExtension(): BaseExtension? {
+-        try {
+-            return project.extensions.getByName("android") as BaseExtension
+-        } catch (e: UnknownDomainObjectException) {
+-            return null
+-        }
+-    }
+-
+     private fun addGeneratedSourcesOutputToCompilerArgs(javaTask: JavaCompile, outputDir: File) {
+         outputDir.mkdirs()
+ 
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/Kapt3KotlinGradleSubplugin.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/Kapt3KotlinGradleSubplugin.kt
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/Kapt3KotlinGradleSubplugin.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/internal/Kapt3KotlinGradleSubplugin.kt
+@@ -16,9 +16,6 @@
+ 
+ package org.jetbrains.kotlin.gradle.internal
+ 
+-import com.android.build.gradle.BaseExtension
+-import com.android.build.gradle.api.AndroidSourceSet
+-import com.android.builder.model.SourceProvider
+ import org.gradle.api.Plugin
+ import org.gradle.api.Project
+ import org.gradle.api.artifacts.Configuration
+@@ -59,17 +56,6 @@
+     override fun apply(project: Project) {}
+ }
+ 
+-abstract class KaptVariantData<T>(val variantData: T) {
+-    abstract val name: String
+-    abstract val sourceProviders: Iterable<SourceProvider>
+-    abstract fun addJavaSourceFoldersToModel(generatedFilesDir: File)
+-    abstract val annotationProcessorOptions: Map<String, String>?
+-    abstract fun registerGeneratedJavaSource(
+-            project: Project,
+-            kaptTask: KaptTask,
+-            javaTask: AbstractCompile)
+-}
+-
+ // Subplugin for the Kotlin Gradle plugin
+ class Kapt3KotlinGradleSubplugin : KotlinGradleSubplugin<KotlinCompile> {
+     companion object {
+@@ -112,7 +98,7 @@
+             val project: Project,
+             val kotlinCompile: KotlinCompile,
+             val javaCompile: AbstractCompile,
+-            val kaptVariantData: KaptVariantData<*>?,
++
+             val sourceSetName: String,
+             val javaSourceSet: SourceSet?,
+             val kaptExtension: KaptExtension,
+@@ -134,7 +120,7 @@
+             androidProjectHandler: Any?,
+             javaSourceSet: SourceSet?
+     ): List<SubpluginOption> {
+-        assert((variantData != null) xor (javaSourceSet != null))
++        val sourceSet = requireNotNull(javaSourceSet)
+ 
+         val kaptClasspath = arrayListOf<File>()
+         val buildDependencies = arrayListOf<TaskDependency>()
+@@ -154,26 +140,13 @@
+             }
+         }
+ 
+-        val kaptVariantData = variantData as? KaptVariantData<*>
+-
+-        val sourceSetName = if (kaptVariantData != null) {
+-            for (provider in kaptVariantData.sourceProviders) {
+-                handleSourceSet((provider as AndroidSourceSet).name)
+-            }
+-
+-            kaptVariantData.name
+-        }
+-        else {
+-            if (javaSourceSet == null) error("Java source set should not be null")
+-
+-            handleSourceSet(javaSourceSet.name)
+-            javaSourceSet.name
+-        }
++        val sourceSetName = sourceSet.name
++        handleSourceSet(sourceSetName)
+ 
+         val kaptExtension = project.extensions.getByType(KaptExtension::class.java)
+ 
+         val context = Kapt3SubpluginContext(project, kotlinCompile, javaCompile,
+-                kaptVariantData, sourceSetName, javaSourceSet, kaptExtension, kaptClasspath)
++                sourceSetName, javaSourceSet, kaptExtension, kaptClasspath)
+ 
+         val kaptGenerateStubsTask = context.createKaptGenerateStubsTask()
+         val kaptTask = context.createKaptKotlinTask()
+@@ -198,7 +171,6 @@
+         val pluginOptions = mutableListOf<SubpluginOption>()
+ 
+         val generatedFilesDir = getKaptGeneratedSourcesDir(project, sourceSetName)
+-        kaptVariantData?.addJavaSourceFoldersToModel(generatedFilesDir)
+ 
+         pluginOptions += SubpluginOption("aptMode", aptMode)
+         disableAnnotationProcessingInJavaTask()
+@@ -220,19 +192,13 @@
+             pluginOptions += SubpluginOption("processors", annotationProcessors)
+         }
+ 
+-        val androidPlugin = kaptVariantData?.let {
+-            project.extensions.findByName("android") as? BaseExtension
+-        }
+-
+-        val androidOptions = kaptVariantData?.annotationProcessorOptions ?: emptyMap()
+-
+         kotlinSourcesOutputDir.mkdirs()
+ 
+         val apOptions = kaptExtension.getAdditionalArguments(
+                 project,
+-                kaptVariantData?.variantData,
+-                androidPlugin
+-        ) + androidOptions + mapOf("kapt.kotlin.generated" to kotlinSourcesOutputDir.absolutePath)
++                null,
++                null
++        ) + mapOf("kapt.kotlin.generated" to kotlinSourcesOutputDir.absolutePath)
+ 
+         pluginOptions += SubpluginOption("apoptions", encodeOptions(apOptions))
+ 
+@@ -296,12 +262,7 @@
+ 
+         kotlinCompile.source(sourcesOutputDir, kotlinSourcesOutputDir)
+ 
+-        if (kaptVariantData != null) {
+-            kaptVariantData.registerGeneratedJavaSource(project, kaptTask, javaCompile)
+-        }
+-        else {
+-            registerGeneratedJavaSource(kaptTask, javaCompile)
+-        }
++        registerGeneratedJavaSource(kaptTask, javaCompile)
+ 
+         buildAndAddOptionsTo(kaptTask.pluginOptions, aptMode = "apt")
+         return kaptTask
+@@ -356,22 +317,3 @@
+ internal fun registerGeneratedJavaSource(kaptTask: KaptTask, javaTask: AbstractCompile) {
+     javaTask.source(kaptTask.destinationDir)
+ }
+-
+-internal fun Configuration.getNamedDependencies(): List<Dependency> = allDependencies.filter { it.group != null && it.name != null }
+-
+-internal fun checkAndroidAnnotationProcessorDependencyUsage(project: Project) {
+-    val isKapt3Enabled = Kapt3GradleSubplugin.isEnabled(project)
+-
+-    val androidAPDependencies = project.configurations
+-            .filter { it.name == "annotationProcessor"
+-                    || (it.name.endsWith("AnnotationProcessor") && !it.name.startsWith("_")) }
+-            .flatMap { it.getNamedDependencies() }
+-
+-    if (androidAPDependencies.isNotEmpty()) {
+-        val artifactsRendered = androidAPDependencies.joinToString { "'${it.group}:${it.name}:${it.version}'" }
+-        val andApplyKapt = if (isKapt3Enabled) "" else " and apply the kapt plugin: \"apply plugin: 'kotlin-kapt'\""
+-        project.logger.warn("${project.name}: " +
+-                "'androidProcessor' dependencies won't be recognized as kapt annotation processors. " +
+-                "Please change the configuration name to 'kapt' for these artifacts: $artifactsRendered$andApplyKapt.")
+-    }
+-}
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinJsDcePlugin.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinJsDcePlugin.kt
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinJsDcePlugin.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinJsDcePlugin.kt
+@@ -20,7 +20,6 @@
+ import org.gradle.api.Project
+ import org.gradle.api.Task
+ import org.gradle.api.internal.file.UnionFileCollection
+-import org.gradle.api.internal.file.UnionFileTree
+ import org.gradle.api.plugins.JavaPluginConvention
+ import org.gradle.api.tasks.Copy
+ import org.gradle.api.tasks.SourceSet
+@@ -53,7 +52,7 @@
+             copyDependencies(project, sourceSet, dependenciesDir, dependenciesTemporaryDir, dceTask)
+ 
+             val dceInputTrees = listOf(project.fileTree(kotlinTask.outputFile), project.fileTree(dependenciesDir))
+-            val dceInputFiles = UnionFileTree("dce-input", dceInputTrees)
++            val dceInputFiles = project.files(dceInputTrees).asFileTree
+ 
+             with (dceTask) {
+                 classpath = sourceSet.compileClasspath
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPlugin.kt
+@@ -1,9 +1,5 @@
+ package org.jetbrains.kotlin.gradle.plugin
+ 
+-import com.android.build.gradle.BaseExtension
+-import com.android.build.gradle.BasePlugin
+-import com.android.build.gradle.api.AndroidSourceSet
+-import com.android.builder.model.SourceProvider
+ import groovy.lang.Closure
+ import org.apache.tools.ant.util.ReflectUtil.newInstance
+ import org.gradle.api.*
+@@ -157,7 +153,7 @@
+ 
+                 val subpluginEnvironment = loadSubplugins(project)
+                 val appliedPlugins = subpluginEnvironment.addSubpluginOptions(
+-                        project, kotlinTask, javaTask as JavaCompile, null, null, sourceSet)
++                        project, kotlinTask, javaTask as JavaCompile, null, sourceSet)
+ 
+                 var kotlinAfterJavaTask: KotlinCompile? = null
+ 
+@@ -170,7 +166,7 @@
+                             aptConfiguration.resolve(), aptOutputDir, aptWorkingDir)
+ 
+                     kotlinAfterJavaTask = project.initKapt(kotlinTask, javaTask, kaptManager,
+-                            sourceSetName, null, subpluginEnvironment, tasksProvider, null)
++                            sourceSetName, null, subpluginEnvironment, tasksProvider)
+                 } else {
+                     removeAnnotationProcessingPluginClasspathEntry(kotlinTask)
+                 }
+@@ -286,7 +282,7 @@
+             tasksProvider.createKotlinJSTask(project, taskName, sourceSet.name)
+ 
+     override fun doTargetSpecificProcessing() {
+-        project.tasks.findByName(sourceSet.classesTaskName).dependsOn(kotlinTask)
++        project.tasks.getByName(sourceSet.classesTaskName).dependsOn(kotlinTask)
+         kotlinTask.source(kotlinSourceSet.kotlin)
+         createCleanSourceMapTask()
+ 
+@@ -294,7 +290,7 @@
+         project.afterEvaluate { project ->
+             val subpluginEnvironment: SubpluginEnvironment = loadSubplugins(project)
+             val appliedPlugins = subpluginEnvironment.addSubpluginOptions(
+-                    project, kotlinTask, kotlinTask, null, null, sourceSet)
++                    project, kotlinTask, kotlinTask, null, sourceSet)
+ 
+             kotlinTask.kotlinOptions.outputFile = File(kotlinTask.outputFile).absolutePath
+             val outputDir = File(kotlinTask.outputFile).parentFile
+@@ -344,7 +340,7 @@
+     override fun doTargetSpecificProcessing() {
+         project.afterEvaluate { project ->
+             kotlinTask.source(kotlinSourceSet.kotlin)
+-            project.tasks.findByName(sourceSet.classesTaskName).dependsOn(kotlinTask)
++            project.tasks.getByName(sourceSet.classesTaskName).dependsOn(kotlinTask)
+             // can be missing (e.g. in case of tests)
+             project.tasks.findByName(sourceSet.jarTaskName)?.dependsOn(kotlinTask)
+             val javaTask = project.tasks.findByName(sourceSet.compileJavaTaskName)
+@@ -428,223 +424,6 @@
+             Kotlin2JsSourceSetProcessor(project, javaBasePlugin, sourceSet, tasksProvider, kotlinSourceSetProvider)
+ }
+ 
+-internal open class KotlinAndroidPlugin(
+-        val tasksProvider: KotlinTasksProvider,
+-        private val kotlinSourceSetProvider: KotlinSourceSetProvider,
+-        private val kotlinPluginVersion: String,
+-        private val kotlinGradleBuildServices: KotlinGradleBuildServices
+-) : Plugin<Project> {
+-
+-    override fun apply(project: Project) {
+-        val version = loadAndroidPluginVersion()
+-        if (version != null) {
+-            val minimalVersion = "1.1.0"
+-            if (compareVersionNumbers(version, minimalVersion) < 0) {
+-                throw IllegalStateException("Kotlin: Unsupported version of com.android.tools.build:gradle plugin: version $minimalVersion or higher should be used with kotlin-android plugin")
+-            }
+-        }
+-
+-        val kotlinTools = KotlinConfigurationTools(
+-                kotlinSourceSetProvider,
+-                tasksProvider,
+-                kotlinPluginVersion,
+-                kotlinGradleBuildServices)
+-
+-        val legacyVersionThreshold = "2.5.0"
+-
+-        val variantProcessor = if (compareVersionNumbers(version, legacyVersionThreshold) < 0)
+-            LegacyAndroidAndroidProjectHandler(kotlinTools)
+-        else
+-            newInstance(
+-                    Class.forName("org.jetbrains.kotlin.gradle.plugin.Android25ProjectHandler"),
+-                    arrayOf(kotlinTools.javaClass), arrayOf(kotlinTools)) as AbstractAndroidProjectHandler<*>
+-
+-        variantProcessor.handleProject(project)
+-    }
+-}
+-
+-class KotlinConfigurationTools internal constructor(val kotlinSourceSetProvider: KotlinSourceSetProvider,
+-                                                    val kotlinTasksProvider: KotlinTasksProvider,
+-                                                    val kotlinPluginVersion: String,
+-                                                    val kotlinGradleBuildServices: KotlinGradleBuildServices)
+-
+-/** Part of Android configuration, that works only with the old public API.
+- * @see [LegacyAndroidAndroidProjectHandler] that is implemented with the old internal API and [AndroidGradle25VariantProcessor] that works
+- *       with the new public API */
+-abstract class AbstractAndroidProjectHandler<V>(private val kotlinConfigurationTools: KotlinConfigurationTools) {
+-
+-    protected val artifactDifferenceRegistryProvider get() =
+-            kotlinConfigurationTools.kotlinGradleBuildServices.artifactDifferenceRegistryProvider
+-
+-    protected val logger = Logging.getLogger(this.javaClass)
+-
+-    abstract fun forEachVariant(project: Project, action: (V) -> Unit): Unit
+-    abstract fun getTestedVariantData(variantData: V): V?
+-    abstract fun getResDirectories(variantData: V): List<File>
+-
+-    protected abstract fun getSourceProviders(variantData: V): Iterable<SourceProvider>
+-    protected abstract fun getAllJavaSources(variantData: V): Iterable<File>
+-    protected abstract fun getVariantName(variant: V): String
+-    protected abstract fun getJavaTask(variantData: V): AbstractCompile?
+-    protected abstract fun addJavaSourceDirectoryToVariantModel(variantData: V, javaSourceDirectory: File): Unit
+-
+-    protected open fun checkVariantIsValid(variant: V) = Unit
+-
+-    protected abstract fun wireKotlinTasks(project: Project,
+-                                           androidPlugin: BasePlugin,
+-                                           androidExt: BaseExtension,
+-                                           variantData: V,
+-                                           javaTask: AbstractCompile,
+-                                           kotlinTask: KotlinCompile,
+-                                           kotlinAfterJavaTask: KotlinCompile?): Unit
+-
+-    protected abstract fun configureMultiProjectIc(project: Project,
+-                                                   variantData: V,
+-                                                   javaTask: AbstractCompile,
+-                                                   kotlinTask: KotlinCompile,
+-                                                   kotlinAfterJavaTask: KotlinCompile?)
+-
+-    protected abstract fun wrapVariantDataForKapt(variantData: V): KaptVariantData<V>
+-
+-    fun handleProject(project: Project) {
+-        val ext = project.extensions.getByName("android") as BaseExtension
+-        val aptConfigurations = hashMapOf<String, Configuration>()
+-
+-        ext.sourceSets.all { sourceSet ->
+-            logger.kotlinDebug("Creating KotlinSourceSet for source set $sourceSet")
+-            val kotlinSourceSet = kotlinConfigurationTools.kotlinSourceSetProvider.create(sourceSet.name)
+-            kotlinSourceSet.kotlin.srcDir(project.file(project.file("src/${sourceSet.name}/kotlin")))
+-            sourceSet.addConvention(KOTLIN_DSL_NAME, kotlinSourceSet)
+-
+-            aptConfigurations.put(sourceSet.name, project.createAptConfiguration(sourceSet.name, kotlinConfigurationTools.kotlinPluginVersion))
+-        }
+-
+-        val kotlinOptions = KotlinJvmOptionsImpl()
+-        kotlinOptions.noJdk = true
+-        ext.addExtension(KOTLIN_OPTIONS_DSL_NAME, kotlinOptions)
+-
+-        project.createKaptExtension()
+-
+-        project.afterEvaluate { project ->
+-            if (project != null) {
+-                val androidPluginIds = listOf("android", "com.android.application", "android-library", "com.android.library",
+-                        "com.android.test", "com.android.feature")
+-                val plugin = androidPluginIds.asSequence()
+-                                     .mapNotNull { project.plugins.findPlugin(it) as? BasePlugin }
+-                                     .firstOrNull()
+-                             ?: throw InvalidPluginException("'kotlin-android' expects one of the Android Gradle " +
+-                                                             "plugins to be applied to the project:\n\t" +
+-                                                             androidPluginIds.joinToString("\n\t") { "* $it" })
+-
+-                val subpluginEnvironment = loadSubplugins(project)
+-
+-                checkAndroidAnnotationProcessorDependencyUsage(project)
+-
+-                forEachVariant(project) {
+-                    processVariant(it, project, ext, plugin, aptConfigurations, kotlinOptions,
+-                            kotlinConfigurationTools.kotlinTasksProvider, subpluginEnvironment)
+-                }
+-            }
+-        }
+-    }
+-
+-    private fun processVariant(variantData: V,
+-                               project: Project,
+-                               androidExt: BaseExtension,
+-                               androidPlugin: BasePlugin,
+-                               aptConfigurations: Map<String, Configuration>,
+-                               rootKotlinOptions: KotlinJvmOptionsImpl,
+-                               tasksProvider: KotlinTasksProvider, subpluginEnvironment: SubpluginEnvironment) {
+-
+-        checkVariantIsValid(variantData)
+-
+-        val variantDataName = getVariantName(variantData)
+-        logger.kotlinDebug("Process variant [$variantDataName]")
+-
+-        val javaTask = getJavaTask(variantData)
+-
+-        if (javaTask == null) {
+-            logger.info("KOTLIN: javaTask is missing for $variantDataName, so Kotlin files won't be compiled for it")
+-            return
+-        }
+-
+-        val kotlinTaskName = "compile${variantDataName.capitalize()}Kotlin"
+-        // todo: Investigate possibility of creating and configuring kotlinTask before evaluation
+-        val kotlinTask = tasksProvider.createKotlinJVMTask(project, kotlinTaskName, variantDataName)
+-        kotlinTask.parentKotlinOptionsImpl = rootKotlinOptions
+-
+-        // store kotlin classes in separate directory. They will serve as class-path to java compiler
+-        kotlinTask.destinationDir = File(project.buildDir, "tmp/kotlin-classes/$variantDataName")
+-        kotlinTask.description = "Compiles the $variantDataName kotlin."
+-
+-        val isKapt3Enabled = Kapt3GradleSubplugin.isEnabled(project)
+-
+-        val aptFiles = arrayListOf<File>()
+-
+-        if (!isKapt3Enabled) {
+-            var hasAnyKaptDependency: Boolean = false
+-            for (provider in getSourceProviders(variantData)) {
+-                val aptConfiguration = aptConfigurations[(provider as AndroidSourceSet).name]
+-                // Ignore if there's only an annotation processor wrapper in dependencies (added by default)
+-                if (aptConfiguration != null && aptConfiguration.allDependencies.size > 1) {
+-                    javaTask.dependsOn(aptConfiguration.buildDependencies)
+-                    aptFiles.addAll(aptConfiguration.resolve())
+-                    hasAnyKaptDependency = true
+-                }
+-            }
+-
+-            if (!hasAnyKaptDependency) {
+-                removeAnnotationProcessingPluginClasspathEntry(kotlinTask)
+-            }
+-        } else {
+-            removeAnnotationProcessingPluginClasspathEntry(kotlinTask)
+-        }
+-
+-        var kotlinAfterJavaTask: KotlinCompile? = null
+-
+-        if (javaTask is JavaCompile && aptFiles.isNotEmpty() && !isKapt3Enabled) {
+-            val (aptOutputDir, aptWorkingDir) = project.getAptDirsForSourceSet(variantDataName)
+-
+-            addJavaSourceDirectoryToVariantModel(variantData, aptOutputDir)
+-
+-            val kaptManager = AnnotationProcessingManager(kotlinTask, javaTask, variantDataName,
+-                    aptFiles.toSet(), aptOutputDir, aptWorkingDir, variantData)
+-
+-            kotlinAfterJavaTask = project.initKapt(kotlinTask, javaTask, kaptManager,
+-                    variantDataName, rootKotlinOptions, subpluginEnvironment, tasksProvider, this)
+-        }
+-
+-        for (task in listOfNotNull(kotlinTask, kotlinAfterJavaTask)) {
+-            configureSources(task, variantData)
+-        }
+-
+-        wireKotlinTasks(project, androidPlugin, androidExt, variantData, javaTask,
+-                kotlinTask, kotlinAfterJavaTask)
+-
+-        configureMultiProjectIc(project, variantData, javaTask, kotlinTask, kotlinAfterJavaTask)
+-
+-        val appliedPlugins = subpluginEnvironment.addSubpluginOptions(
+-                project, kotlinTask, javaTask, wrapVariantDataForKapt(variantData), this, null)
+-
+-        appliedPlugins.flatMap { it.getSubpluginKotlinTasks(project, kotlinTask) }
+-                .forEach { configureSources(it, variantData) }
+-    }
+-
+-    private fun configureSources(compileTask: AbstractCompile, variantData: V) {
+-        val logger = compileTask.project.logger
+-
+-        for (provider in getSourceProviders(variantData)) {
+-            val kotlinSourceSet = provider.getConvention(KOTLIN_DSL_NAME) as? KotlinSourceSet ?: continue
+-            compileTask.source(kotlinSourceSet.kotlin)
+-        }
+-
+-        for (javaSrcDir in getAllJavaSources(variantData)) {
+-            compileTask.source(javaSrcDir)
+-            logger.kotlinDebug("Source directory $javaSrcDir was added to kotlin source for ${compileTask.name}")
+-        }
+-    }
+-}
+-
+ internal fun configureJavaTask(kotlinTask: KotlinCompile, javaTask: AbstractCompile, logger: Logger) {
+     // Gradle Java IC in older Gradle versions (before 2.14) cannot check .class directories updates.
+     // To make it work, reset the up-to-date status of compileJava with this flag.
+@@ -772,7 +551,6 @@
+             kotlinTask: AbstractKotlinCompile<C>,
+             javaTask: AbstractCompile,
+             variantData: Any?,
+-            androidProjectHandler: AbstractAndroidProjectHandler<out Any?>?,
+             javaSourceSet: SourceSet?
+     ): List<KotlinGradleSubplugin<AbstractKotlinCompile<C>>> {
+         val pluginOptions = kotlinTask.pluginOptions
+@@ -788,7 +566,7 @@
+             val subpluginClasspath = subpluginClasspaths[subplugin] ?: continue
+             subpluginClasspath.forEach { pluginOptions.addClasspathEntry(it) }
+ 
+-            for (option in subplugin.apply(project, kotlinTask, javaTask, variantData, androidProjectHandler, javaSourceSet)) {
++            for (option in subplugin.apply(project, kotlinTask, javaTask, variantData, null, javaSourceSet)) {
+                 pluginOptions.addPluginArgument(subplugin.getCompilerPluginId(), option.key, option.value)
+             }
+         }
+@@ -832,29 +610,6 @@
+     extensions.create("kapt", KaptExtension::class.java)
+ }
+ 
+-//copied from BasePlugin.getLocalVersion
+-internal fun loadAndroidPluginVersion(): String? {
+-    try {
+-        val clazz = BasePlugin::class.java
+-        val className = clazz.simpleName + ".class"
+-        val classPath = clazz.getResource(className).toString()
+-        if (!classPath.startsWith("jar")) {
+-            // Class not from JAR, unlikely
+-            return null
+-        }
+-        val manifestPath = classPath.substring(0, classPath.lastIndexOf("!") + 1) + "/META-INF/MANIFEST.MF"
+-
+-        val jarConnection = URL(manifestPath).openConnection()
+-        jarConnection.useCaches = false
+-        val jarInputStream = jarConnection.inputStream
+-        val attr = Manifest(jarInputStream).mainAttributes
+-        jarInputStream.close()
+-        return attr.getValue("Plugin-Version")
+-    } catch (t: Throwable) {
+-        return null
+-    }
+-}
+-
+ //Copied from StringUtil.compareVersionNumbers
+ private fun compareVersionNumbers(v1: String?, v2: String?): Int {
+     if (v1 == null && v2 == null) {
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/kotlin/org/jetbrains/kotlin/gradle/plugin/KotlinPluginWrapper.kt
+@@ -25,7 +25,7 @@
+ import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
+ import org.jetbrains.kotlin.gradle.dsl.createKotlinExtension
+ import org.jetbrains.kotlin.gradle.internal.KotlinSourceSetProviderImpl
+-import org.jetbrains.kotlin.gradle.tasks.AndroidTasksProvider
++
+ import org.jetbrains.kotlin.gradle.tasks.Kotlin2JsTasksProvider
+ import org.jetbrains.kotlin.gradle.tasks.KotlinCommonTasksProvider
+ import org.jetbrains.kotlin.gradle.tasks.KotlinTasksProvider
+@@ -67,11 +67,6 @@
+             KotlinCommonPlugin(KotlinCommonTasksProvider(), KotlinSourceSetProviderImpl(fileResolver), kotlinPluginVersion)
+ }
+ 
+-open class KotlinAndroidPluginWrapper @Inject constructor(fileResolver: FileResolver): KotlinBasePluginWrapper(fileResolver) {
+-    override fun getPlugin(kotlinGradleBuildServices: KotlinGradleBuildServices) =
+-            KotlinAndroidPlugin(AndroidTasksProvider(), KotlinSourceSetProviderImpl(fileResolver), kotlinPluginVersion, kotlinGradleBuildServices)
+-}
+-
+ open class Kotlin2JsPluginWrapper @Inject constructor(fileResolver: FileResolver): KotlinBasePluginWrapper(fileResolver) {
+     override fun getPlugin(kotlinGradleBuildServices: KotlinGradleBuildServices) =
+             Kotlin2JsPlugin(Kotlin2JsTasksProvider(), KotlinSourceSetProviderImpl(fileResolver), kotlinPluginVersion)
+diff --git a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/services/org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/services/org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin
+--- a/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/services/org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin
++++ b/libraries/tools/kotlin-gradle-plugin/src/main/resources/META-INF/services/org.jetbrains.kotlin.gradle.plugin.KotlinGradleSubplugin
+@@ -1,2 +1 @@
+-org.jetbrains.kotlin.gradle.internal.AndroidSubplugin
+ org.jetbrains.kotlin.gradle.internal.Kapt3KotlinGradleSubplugin
+\ No newline at end of file
+diff --git a/libraries/tools/kotlin-gradle-plugin-api/build.gradle b/libraries/tools/kotlin-gradle-plugin-api/build.gradle
+--- a/libraries/tools/kotlin-gradle-plugin-api/build.gradle
++++ b/libraries/tools/kotlin-gradle-plugin-api/build.gradle
+@@ -12,8 +12,7 @@
+ dependencies {
+     compile project(':kotlin-stdlib')
+     
+-    compileOnly 'org.jetbrains.kotlin:gradle-api:1.6'
+-    compileOnly 'com.android.tools.build:gradle:0.4.2'
++    compileOnly(gradleApi())
+ }
+ 
+ artifacts {
+diff --git a/libraries/tools/kotlin-gradle-plugin-integration-tests/build.gradle b/libraries/tools/kotlin-gradle-plugin-integration-tests/build.gradle
+--- a/libraries/tools/kotlin-gradle-plugin-integration-tests/build.gradle
++++ b/libraries/tools/kotlin-gradle-plugin-integration-tests/build.gradle
+@@ -19,15 +19,13 @@
+     testCompile project(path: ':examples:annotation-processor-example')
+     testCompile project(':kotlin-stdlib-jre8')
+     testCompile project(':kotlin-reflect')
+-    testCompile project(':kotlin-android-extensions')
+     testCompile project(path: ':kotlin-build-common', configuration: 'tests-jar')
+     testCompile project(path: ':compiler:incremental-compilation-impl', configuration: 'tests-jar')
+ 
+-    testCompile 'org.jetbrains.kotlin:gradle-api:2.2'
++    testCompile gradleApi()
+ }
+ 
+ test.dependsOn(":kotlin-allopen:install",
+-               ":kotlin-android-extensions:install",
+                ":kotlin-build-common:install",
+                ":kotlin-compiler-embeddable:install",
+                ":kotlin-gradle-plugin:install",
+@@ -58,6 +56,9 @@
+     }
+ }
+ 
++sourceSets.test.kotlin.exclude(
++        '**/AbstractKotlinAndroidGradleTests.kt', '**/Kapt3AndroidIT.kt')
++
+ processResources {
+     expand(project.properties)
+ }
+diff --git a/libraries/tools/kotlin-noarg/build.gradle b/libraries/tools/kotlin-noarg/build.gradle
+--- a/libraries/tools/kotlin-noarg/build.gradle
++++ b/libraries/tools/kotlin-noarg/build.gradle
+@@ -22,7 +22,7 @@
+     compileOnly project(':compiler')
+     compileOnly project(':kotlin-noarg-compiler-plugin')
+ 
+-    compileOnly 'org.jetbrains.kotlin:gradle-api:1.6'
++    compileOnly gradleApi()
+ }
+ 
+ def originalSrc = "$kotlin_root/plugins/noarg/noarg-cli/src"
+diff --git a/libraries/tools/kotlin-reflect/build.gradle b/libraries/tools/kotlin-reflect/build.gradle
+--- a/libraries/tools/kotlin-reflect/build.gradle
++++ b/libraries/tools/kotlin-reflect/build.gradle
+@@ -170,13 +170,6 @@
+ 
+ def artifactJar = [file: file(outputJarPath), builtBy: proguard, name: archivesBaseName]
+ 
+-task dexMethodCount(type: DexMethodCount) {
+-    dependsOn(artifactJar.builtBy)
+-    jarFile = artifactJar.file
+-    ownPackages = ['kotlin.reflect']
+-}
+-assemble.dependsOn(dexMethodCount)
+-
+ artifacts {
+     mainJar artifactJar
+     runtime artifactJar
+diff --git a/libraries/tools/kotlin-sam-with-receiver/build.gradle b/libraries/tools/kotlin-sam-with-receiver/build.gradle
+--- a/libraries/tools/kotlin-sam-with-receiver/build.gradle
++++ b/libraries/tools/kotlin-sam-with-receiver/build.gradle
+@@ -22,7 +22,7 @@
+     compileOnly project(':compiler')
+     compileOnly project(':kotlin-sam-with-receiver-compiler-plugin')
+ 
+-    compileOnly 'org.jetbrains.kotlin:gradle-api:1.6'
++    compileOnly gradleApi()
+ }
+ 
+ def originalSrc = "$kotlin_root/plugins/sam-with-receiver/sam-with-receiver-cli/src"
+diff --git a/plugins/kapt3-idea/build.gradle.kts b/plugins/kapt3-idea/build.gradle.kts
+--- a/plugins/kapt3-idea/build.gradle.kts
++++ b/plugins/kapt3-idea/build.gradle.kts
+@@ -9,7 +9,6 @@
+     compile(project(":kotlin-annotation-processing"))
+     compile(ideaSdkDeps("openapi", "external-system-rt"))
+     compile(ideaPluginDeps("gradle-core", "gradle-tooling-api", "gradle", plugin = "gradle"))
+-    compile(ideaPluginDeps("android", plugin = "android"))
+ }
+ 
+ sourceSets {
+diff --git a/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt b/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt
+--- a/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt
++++ b/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt
+@@ -16,7 +16,6 @@
+ 
+ package org.jetbrains.kotlin.kapt.idea
+ 
+-import com.android.tools.idea.gradle.project.model.AndroidModuleModel
+ import com.intellij.openapi.externalSystem.model.DataNode
+ import com.intellij.openapi.externalSystem.model.ProjectKeys
+ import com.intellij.openapi.externalSystem.model.project.*
+@@ -74,7 +73,6 @@
+ 
+         if (kaptModel.isEnabled) {
+             for (sourceSet in kaptModel.sourceSets) {
+-                populateAndroidModuleModelIfNeeded(ideModule, sourceSet)
+ 
+                 val sourceSetDataNode = ideModule.findGradleSourceSet(sourceSet.sourceSetName) ?: continue
+ 
+@@ -102,36 +100,6 @@
+         super.populateModuleExtraModels(gradleModule, ideModule)
+     }
+ 
+-    private fun populateAndroidModuleModelIfNeeded(ideModule: DataNode<ModuleData>, sourceSet: KaptSourceSetModel) {
+-        if (true) return
+-
+-        ideModule.findAndroidModuleModel()?.let { androidModelAny ->
+-            // We can cast to AndroidModuleModel cause we already checked in findAndroidModuleModel() that the class exists
+-
+-            val androidModel = androidModelAny.data as? AndroidModuleModel
+-            val generatedKotlinSources = sourceSet.generatedKotlinSourcesDirFile
+-
+-            if (androidModel != null && generatedKotlinSources != null) {
+-                // Looks like we can't add generated class root as a library dependency
+-                androidModel.registerExtraGeneratedSourceFolder(generatedKotlinSources)
+-            }
+-        }
+-    }
+-
+-    private fun DataNode<ModuleData>.findAndroidModuleModel(): DataNode<*>? {
+-        val modelClassName = "com.android.tools.idea.gradle.project.model.AndroidModuleModel"
+-        val node = children.firstOrNull { it.key.dataType == modelClassName } ?: return null
+-        return if (!hasClassInClasspath(modelClassName)) null else node
+-    }
+-
+-    private fun hasClassInClasspath(name: String): Boolean {
+-        return try {
+-            Class.forName(name) != null
+-        } catch (thr: Throwable) {
+-            false
+-        }
+-    }
+-
+     private fun DataNode<ModuleData>.findGradleSourceSet(sourceSetName: String): DataNode<GradleSourceSetData>? {
+         val moduleName = data.id
+         for (child in children) {
+diff --git a/plugins/plugins-tests/build.gradle.kts b/plugins/plugins-tests/build.gradle.kts
+--- a/plugins/plugins-tests/build.gradle.kts
++++ b/plugins/plugins-tests/build.gradle.kts
+@@ -6,8 +6,6 @@
+     testCompile(project(":compiler:backend"))
+     testCompile(project(":compiler:cli"))
+     testCompile(project(":compiler.tests-common"))
+-    testCompile(project(":plugins:android-extensions-compiler"))
+-    testCompile(project(":plugins:android-extensions-ide"))
+     testCompile(project(":allopen-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-allopen-compiler-plugin"))
+     testCompile(project(":noarg-ide-plugin")) { isTransitive = false }
+@@ -15,20 +13,16 @@
+     testCompile(project(":plugins:annotation-based-compiler-plugins-ide-support")) { isTransitive = false }
+     testCompile(project(":sam-with-receiver-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-sam-with-receiver-compiler-plugin"))
+-    testCompile(project(":idea:idea-android")) { isTransitive = false }
+-    testCompile(project(":plugins:lint")) { isTransitive = false }
+     testCompile(project(":plugins:uast-kotlin"))
+     testCompile(projectDist(":kotlin-test:kotlin-test-jvm"))
+     testCompile(projectTests(":jps-plugin"))
+     testCompile(commonDep("junit:junit"))
+     testCompileOnly(ideaSdkDeps("jps-builders"))
+     testCompile(ideaSdkDeps("jps-build-test", subdir = "jps/test"))
+-    testCompile(ideaPluginDeps("*.jar", plugin = "android", subdir = "lib/jps"))
+     testRuntime(project(":jps-plugin"))
+     testRuntime(ideaSdkDeps("*.jar"))
+     testRuntime(ideaPluginDeps("idea-junit", "resources_en", plugin = "junit"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "gradle"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+@@ -38,10 +32,8 @@
+ 
+ testsJar {}
+ 
+-evaluationDependsOn(":kotlin-android-extensions-runtime")
+ 
+ projectTest {
+-    environment("ANDROID_EXTENSIONS_RUNTIME_CLASSES", getSourceSetsFrom(":kotlin-android-extensions-runtime")["main"].output.classesDirs.asPath)
+     dependsOnTaskIfExistsRec("dist", project = rootProject)
+     workingDir = rootDir
+ }
+diff --git a/plugins/sam-with-receiver/sam-with-receiver-ide/build.gradle.kts b/plugins/sam-with-receiver/sam-with-receiver-ide/build.gradle.kts
+--- a/plugins/sam-with-receiver/sam-with-receiver-ide/build.gradle.kts
++++ b/plugins/sam-with-receiver/sam-with-receiver-ide/build.gradle.kts
+@@ -10,7 +10,6 @@
+     compile(project(":compiler:frontend"))
+     compile(project(":compiler:frontend.java"))
+     compile(project(":idea:idea-core"))
+-    compile(project(":idea:idea-android"))
+     compile(project(":idea"))
+ }
+ 
+diff --git a/plugins/uast-kotlin/build.gradle.kts b/plugins/uast-kotlin/build.gradle.kts
+--- a/plugins/uast-kotlin/build.gradle.kts
++++ b/plugins/uast-kotlin/build.gradle.kts
+@@ -19,15 +19,12 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "junit"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "gradle"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven", optional = true))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "properties"))
+-    testRuntime(project(":idea:idea-android"))
+     testRuntime(project(":idea:idea-gradle"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+ }
+ 
+ sourceSets {
+diff --git a/prepare/idea-plugin/build.gradle.kts b/prepare/idea-plugin/build.gradle.kts
+--- a/prepare/idea-plugin/build.gradle.kts
++++ b/prepare/idea-plugin/build.gradle.kts
+@@ -50,8 +50,6 @@
+         ":compiler:frontend.script",
+         ":idea:ide-common",
+         ":idea",
+-        ":idea:idea-android",
+-        ":idea:idea-android-output-parser",
+         ":idea:idea-core",
+         ":idea:idea-jvm",
+         ":idea:idea-jps-common",
+diff --git a/prepare/jps-plugin/build.gradle.kts b/prepare/jps-plugin/build.gradle.kts
+--- a/prepare/jps-plugin/build.gradle.kts
++++ b/prepare/jps-plugin/build.gradle.kts
+@@ -28,8 +28,8 @@
+         ":jps-plugin",
+         ":kotlin-preloader",
+         ":compiler:util",
+-        ":core:util.runtime",
+-        ":plugins:android-extensions-jps")
++        ":core:util.runtime"
++        )
+ 
+ val fatJarContents by configurations.creating
+ 
+diff --git a/settings.gradle b/settings.gradle
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -37,7 +37,6 @@
+         ":compiler:light-classes",
+         ":compiler:cli",
+         ":compiler:incremental-compilation-impl",
+-        ":compiler:android-tests",
+         ":compiler.tests-common",
+         ":compiler:tests-common-jvm6",
+         ":js:js.ast",
+@@ -61,20 +60,12 @@
+         ":idea:ide-common",
+         ":idea:idea-core",
+         ":idea:kotlin-gradle-tooling",
+-        ":idea:idea-android",
+-        ":idea:idea-android-output-parser",
+         ":idea:idea-test-framework",
+         ":idea",
+         ":idea-runner",
+         ":eval4j",
+         ":j2k",
+-        ":plugins:lint",
+         ":plugins:kapt3-idea",
+-        ":plugins:android-extensions-compiler",
+-        ":kotlin-android-extensions",
+-        ":kotlin-android-extensions-runtime",
+-        ":plugins:android-extensions-ide",
+-        ":plugins:android-extensions-jps",
+         ":kotlin-allopen-compiler-plugin",
+         ":allopen-ide-plugin",
+         ":kotlin-noarg-compiler-plugin",
+@@ -104,7 +95,6 @@
+         ":prepare:formatter",
+         ":prepare:ide-lazy-resolver",
+         ":prepare:idea-plugin",
+-        ":android-lint",
+         ":prepare:mock-runtime-for-test",
+         ":kotlin-compiler",
+         ":kotlin-compiler-embeddable",
+@@ -132,7 +122,6 @@
+         ":ultimate",
+         ":ultimate:ultimate-runner",
+         ":kotlin-annotations-jvm",
+-        ":android-annotations",
+ 
+         // plugin markers:
+         ':kotlin-gradle-plugin:plugin-marker',
+@@ -171,13 +160,6 @@
+ project(':compiler:ir.psi2ir').projectDir = "$rootDir/compiler/ir/ir.psi2ir" as File
+ project(':compiler:ir.ir2cfg').projectDir = "$rootDir/compiler/ir/ir.ir2cfg" as File
+ project(':kotlin-jps-plugin').projectDir = "$rootDir/prepare/jps-plugin" as File
+-project(':idea:idea-android-output-parser').projectDir = "$rootDir/idea/idea-android/idea-android-output-parser" as File
+-project(':plugins:android-extensions-compiler').projectDir = "$rootDir/plugins/android-extensions/android-extensions-compiler" as File
+-project(':kotlin-android-extensions').projectDir = "$rootDir/prepare/android-extensions-compiler-gradle" as File
+-project(':kotlin-android-extensions-runtime').projectDir = "$rootDir/plugins/android-extensions/android-extensions-runtime" as File
+-project(':plugins:android-extensions-ide').projectDir = "$rootDir/plugins/android-extensions/android-extensions-idea" as File
+-project(':plugins:android-extensions-jps').projectDir = "$rootDir/plugins/android-extensions/android-extensions-jps" as File
+-project(':android-lint').projectDir = "$rootDir/prepare/android-lint" as File
+ project(':kotlin-allopen-compiler-plugin').projectDir = "$rootDir/plugins/allopen/allopen-cli" as File
+ project(':allopen-ide-plugin').projectDir = "$rootDir/plugins/allopen/allopen-ide" as File
+ project(':kotlin-noarg-compiler-plugin').projectDir = "$rootDir/plugins/noarg/noarg-cli" as File
+@@ -202,7 +184,6 @@
+ project(':examples:kotlin-jsr223-local-example').projectDir = "$rootDir/libraries/examples/kotlin-jsr223-local-example" as File
+ project(':examples:kotlin-jsr223-daemon-local-eval-example').projectDir = "$rootDir/libraries/examples/kotlin-jsr223-daemon-local-eval-example" as File
+ project(':kotlin-annotations-jvm').projectDir = "$rootDir/libraries/tools/kotlin-annotations-jvm" as File
+-project(':android-annotations').projectDir = "$rootDir/libraries/tools/android-annotations" as File
+ 
+ // plugin markers:
+ project(':kotlin-gradle-plugin:plugin-marker').projectDir = file("$rootDir/libraries/tools/kotlin-gradle-plugin/plugin-marker")
+diff --git a/ultimate/build.gradle.kts b/ultimate/build.gradle.kts
+--- a/ultimate/build.gradle.kts
++++ b/ultimate/build.gradle.kts
+@@ -56,7 +56,6 @@
+     testCompile(projectDist(":kotlin-test:kotlin-test-jvm"))
+     testCompile(project(":compiler.tests-common")) { isTransitive = false }
+     testCompile(project(":idea:idea-test-framework")) { isTransitive = false }
+-    testCompile(project(":plugins:lint")) { isTransitive = false }
+     testCompile(project(":idea:idea-jvm")) { isTransitive = false }
+     testCompile(project(":generators")) { isTransitive = false }
+     testCompile(projectTests(":idea"))
+@@ -66,10 +65,7 @@
+ 
+     testRuntime(projectDist(":kotlin-script-runtime"))
+     testRuntime(projectRuntimeJar(":kotlin-compiler"))
+-    testRuntime(project(":plugins:android-extensions-ide")) { isTransitive = false }
+-    testRuntime(project(":plugins:android-extensions-compiler")) { isTransitive = false }
+     testRuntime(project(":plugins:annotation-based-compiler-plugins-ide-support")) { isTransitive = false }
+-    testRuntime(project(":idea:idea-android")) { isTransitive = false }
+     testRuntime(project(":idea:idea-maven")) { isTransitive = false }
+     testRuntime(project(":idea:idea-jps-common")) { isTransitive = false }
+     testRuntime(project(":idea:formatter")) { isTransitive = false }
+@@ -83,7 +79,6 @@
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "properties"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "coverage"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "testng"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "IntelliLang"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "testng"))
+diff --git a/buildSrc/src/main/kotlin/plugins/DexMethodCount.kt b/buildSrc/src/main/kotlin/plugins/DexMethodCount.kt
+--- a/buildSrc/src/main/kotlin/plugins/DexMethodCount.kt
++++ /dev/null
+@@ -1,133 +0,0 @@
+-/*
+- * Copyright 2010-2017 JetBrains s.r.o.
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- * http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-import com.jakewharton.dex.*
+-import org.gradle.api.DefaultTask
+-import org.gradle.api.tasks.*
+-import org.gradle.jvm.tasks.Jar
+-import java.io.File
+-
+-open class DexMethodCount : DefaultTask() {
+-
+-    data class Counts(
+-            val total: Int,
+-            val totalOwnPackages: Int?,
+-            val totalOtherPackages: Int?,
+-            val byPackage: Map<String, Int>,
+-            val byClass: Map<String, Int>
+-    )
+-
+-    @InputFile
+-    lateinit var jarFile: File
+-
+-    @Input
+-    @Optional
+-    var ownPackages: List<String>? = null
+-
+-    // ##teamcity[buildStatisticValue key='DexMethodCount_${artifactOrArchiveName}' value='62362']
+-    @Input
+-    @Optional
+-    var teamCityStatistics: Boolean? = null
+-
+-    @Input
+-    @Optional
+-    var artifactName: String? = null
+-
+-    private val artifactOrArchiveName get() = artifactName ?: project.name
+-
+-    fun from(jar: Jar) {
+-        jarFile = jar.archivePath
+-        artifactName = jar.baseName
+-        dependsOn(jar)
+-    }
+-
+-    lateinit var counts: Counts
+-
+-    @TaskAction
+-    fun invoke() {
+-        val methods = DexMethods.list(jarFile)
+-
+-        val counts = methods.getCounts().also { this.counts = it }
+-
+-        printTotals(counts)
+-        printTCStats(counts)
+-        outputDetails(counts)
+-    }
+-
+-    private fun List<DexMethod>.getCounts(): Counts {
+-        val byPackage = this.groupingBy { it.`package` }.eachCount()
+-        val byClass = this.groupingBy { it.declaringType }.eachCount()
+-
+-        val ownPackages = ownPackages?.map { it + '.' }
+-        val byOwnPackages = if (ownPackages != null) {
+-            this.partition { method -> ownPackages.any { method.declaringType.startsWith(it) }}.let {
+-                it.first.size to it.second.size
+-            }
+-        } else (null to null)
+-
+-        return Counts(total = this.size,
+-                      totalOwnPackages = byOwnPackages.first,
+-                      totalOtherPackages = byOwnPackages.second,
+-                      byPackage = byPackage,
+-                      byClass = byClass)
+-    }
+-
+-    private fun printTotals(counts: Counts) {
+-        logger.lifecycle("Artifact $artifactOrArchiveName, total methods: ${counts.total}")
+-        ownPackages?.let { packages ->
+-            logger.lifecycle("Artifact $artifactOrArchiveName, total methods from packages ${packages.joinToString { "$it.*" }}: ${counts.totalOwnPackages}")
+-            logger.lifecycle("Artifact $artifactOrArchiveName, total methods from other packages: ${counts.totalOtherPackages}")
+-        }
+-    }
+-
+-    private fun printTCStats(counts: Counts) {
+-        if (teamCityStatistics ?: project.hasProperty("teamcity")) {
+-            println("##teamcity[buildStatisticValue key='DexMethodCount_${artifactOrArchiveName}' value='${counts.total}']")
+-            counts.totalOwnPackages?.let { value ->
+-                println("##teamcity[buildStatisticValue key='DexMethodCount_${artifactOrArchiveName}_OwnPackages' value='$value']")
+-            }
+-            counts.totalOtherPackages?.let { value ->
+-                println("##teamcity[buildStatisticValue key='DexMethodCount_${artifactOrArchiveName}_OtherPackages' value='$value']")
+-            }
+-        }
+-    }
+-
+-    private fun outputDetails(counts: Counts) {
+-        val detailFile = project.buildDir.resolve("$artifactOrArchiveName-method-count.txt")
+-        detailFile.printWriter().use { writer ->
+-            writer.println("${counts.total.padRight()}\tTotal methods")
+-            ownPackages?.let { packages ->
+-                writer.println("${counts.totalOwnPackages?.padRight()}\tTotal methods from packages ${packages.joinToString { "$it.*" }}")
+-                writer.println("${counts.totalOtherPackages?.padRight()}\tTotal methods from other packages")
+-            }
+-            writer.println()
+-            writer.println("Method count by package:")
+-            counts.byPackage.forEach { (name, count) ->
+-                writer.println("${count.padRight()}\t$name")
+-            }
+-            writer.println()
+-            writer.println("Method count by class:")
+-            counts.byClass.forEach { (name, count) ->
+-                writer.println("${count.padRight()}\t$name")
+-            }
+-        }
+-    }
+-
+-}
+-
+-
+-private val DexMethod.`package`: String get() = declaringType.substringBeforeLast('.')
+-private fun Int.padRight() = toString().padStart(5, ' ')
