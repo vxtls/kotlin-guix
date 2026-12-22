@@ -41,7 +41,17 @@
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system maven)
   #:use-module (guix git-download)
-  #:use-module (guix svn-download))
+  #:use-module (guix svn-download)
+  #:use-module ((guix utils) #:select (%current-system target-x86?)))
+
+(define (openjdk10-build-phases)
+  (if (target-x86? (%current-system))
+      '(modify-phases %standard-phases
+         (add-after 'set-paths 'limit-openjdk10-avx
+           (lambda _
+             ;; OpenJDK 10 can corrupt data on its AVX-512 path.
+             (setenv "JAVA_TOOL_OPTIONS" "-XX:UseAVX=2"))))
+      '%standard-phases))
 
 ; TODO: ensure all packages here reproducible
 ; TODO: review all comments for if they should start with ; or ;; or ;;;
@@ -233,7 +243,7 @@
          #:jdk ,openjdk10
          #:source-dir "spock-core/src/main"
          #:test-dir "spock-specs/src/test"
-         #:phases (modify-phases %standard-phases
+         #:phases (modify-phases ,(openjdk10-build-phases)
                     (add-before 'build 'patch-build.xml
                       (lambda _
                         (substitute* "build.xml"
@@ -1317,6 +1327,14 @@ parameter specification.")
                              "-g"
                              "-d" "build/test-classes"
                              (find-files "slf4j-api/src/test" ".+\\.java$"))))
+                       (add-before 'check 'limit-test-processors
+                         (lambda _
+                           ;; The initialization test starts two workers per
+                           ;; processor plus four and tolerates 15 missed events.
+                           (substitute* "build.xml"
+                             (("<junit [^>]+>" tag)
+                              (string-append tag
+                               "<jvmarg value=\"-XX:ActiveProcessorCount=4\"/>")))))
                        (replace 'install
                          (install-from-pom "slf4j-jdk14/pom.xml")))))
     (home-page "https://www.slf4j.org/api/org/slf4j/jul/JDK14LoggerAdapter.html")
@@ -1434,7 +1452,7 @@ a networking socket library")
       `(#:jar-name "opentest4j.jar"
         #:jdk ,openjdk10
         #:source-dir "src/main/java"
-        #:phases (modify-phases %standard-phases 
+        #:phases (modify-phases ,(openjdk10-build-phases)
                    (add-before 'build 'patch-build.xml
                      (lambda _ ; tests require JDK10+, but the output jar should be compatible with JDK1.6
                        (substitute* "build.xml"
@@ -1653,7 +1671,7 @@ These APIs support Java 5 and later. Some of these APIs overlap with APIs availa
       `(#:ant ,ant/java8 ; required for ant-junitlauncher
         #:jar-name "force-build.xml-creation"
         #:jdk ,openjdk10
-        #:phases (modify-phases %standard-phases
+        #:phases (modify-phases ,(openjdk10-build-phases)
                    (replace 'build
                      (lambda _
                        (copy-recursively

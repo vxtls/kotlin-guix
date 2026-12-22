@@ -227,7 +227,7 @@ diff --git a/libraries/commonConfiguration.gradle b/libraries/commonConfiguratio
                                  organizationUrl 'https://www.jetbrains.com'
                              }
                          }
-@@ -169,11 +174,15 @@ ext.createScriptTask = { Project project, def name, Closure<JavaExec> configureC
+@@ -169,11 +174,16 @@ ext.createScriptTask = { Project project, def name, Closure<JavaExec> configureC
      JavaExec task = project.tasks.create(name, JavaExec)
      return project.configure(task) {
 -        classpath = project.configurations.scriptCompile
@@ -236,6 +236,7 @@ diff --git a/libraries/commonConfiguration.gradle b/libraries/commonConfiguratio
 +                "$bootstrapMavenRepo/org/jetbrains/kotlin/kotlin-reflect/$kotlin_gradle_plugin_version/" +
 +                "kotlin-reflect-${kotlin_gradle_plugin_version}.jar")
          main = "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
++        executable = "$JDK_18/bin/java"
          args = [
                  "-script",
                  "-version",

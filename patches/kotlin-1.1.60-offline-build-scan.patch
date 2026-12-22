@@ -1,0 +1,18 @@
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -32,15 +32,6 @@
+     }
+ }
+ 
+-plugins {
+-    `build-scan`
+-}
+-
+-buildScan {
+-    setLicenseAgreementUrl("https://gradle.com/terms-of-service")
+-    setLicenseAgree("yes")
+-}
+-
+ val configuredJdks: List<JdkId> =
+         getConfiguredJdks().also {
+             it.forEach {

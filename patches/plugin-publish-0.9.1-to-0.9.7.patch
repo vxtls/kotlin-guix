@@ -1,0 +1,2988 @@
+--- /dev/null
++++ b/com/gradle/protocols/JsonService.java
+@@ -0,0 +1,36 @@
++package com.gradle.protocols;
++
++import com.google.gson.Gson;
++import com.google.gson.stream.JsonWriter;
++import java.io.IOException;
++import java.io.StringWriter;
++import java.io.Writer;
++
++public class JsonService {
++    private static final Gson gson = new Gson();
++
++    public static <T> T convertFromString(String str, Class<T> clazz) {
++        return gson.fromJson(str, clazz);
++    }
++
++    private static JsonWriter getJsonWriter(Writer writer) {
++        JsonWriter jsonWriter = new JsonWriter(writer);
++        jsonWriter.setHtmlSafe(true);
++        jsonWriter.setSerializeNulls(false);
++        return jsonWriter;
++    }
++
++    public static String convertToString(Object instance) {
++        StringWriter stringWriter = new StringWriter();
++        JsonWriter writer = JsonService.getJsonWriter(stringWriter);
++        gson.toJson(instance, instance.getClass(), writer);
++        try {
++            writer.flush();
++        }
++        catch (IOException e) {
++            new RuntimeException(e);
++        }
++        return stringWriter.toString();
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/protocols/ServerResponseBase.java
+@@ -0,0 +1,29 @@
++package com.gradle.protocols;
++
++
++public abstract class ServerResponseBase {
++    private final Boolean failed;
++    private final String errorMessage;
++
++    public Boolean hasFailed() {
++        return this.failed;
++    }
++
++    public String getErrorMessage() {
++        return this.errorMessage;
++    }
++
++    public ServerResponseBase(Boolean failed, String errorMessage) {
++        this.failed = failed;
++        this.errorMessage = errorMessage;
++    }
++
++    public String convertToJsonString() {
++        return JsonService.convertToString(this);
++    }
++
++    public String getContentType() {
++        return "application/json";
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/AugmentedCoordinatesModuleDependency.java
+@@ -0,0 +1,101 @@
++package com.gradle.publish;
++
++import groovy.lang.Closure;
++import java.util.Map;
++import java.util.Set;
++import org.gradle.api.Action;
++import org.gradle.api.artifacts.Dependency;
++import org.gradle.api.artifacts.DependencyArtifact;
++import org.gradle.api.artifacts.ExcludeRule;
++import org.gradle.api.artifacts.ModuleDependency;
++
++class AugmentedCoordinatesModuleDependency
++implements ModuleDependency {
++    private final ModuleDependency delegate;
++    private final MavenCoordinates coordinates;
++
++    AugmentedCoordinatesModuleDependency(ModuleDependency delegate, MavenCoordinates coordinates) {
++        this.delegate = delegate;
++        this.coordinates = coordinates;
++    }
++
++    @Override
++    public ModuleDependency exclude(Map<String, String> excludeProperties) {
++        return this.delegate.exclude(excludeProperties);
++    }
++
++    @Override
++    public Set<ExcludeRule> getExcludeRules() {
++        return this.delegate.getExcludeRules();
++    }
++
++    @Override
++    public Set<DependencyArtifact> getArtifacts() {
++        return this.delegate.getArtifacts();
++    }
++
++    @Override
++    public ModuleDependency addArtifact(DependencyArtifact artifact) {
++        return this.delegate.addArtifact(artifact);
++    }
++
++    @Override
++    public DependencyArtifact artifact(Closure configureClosure) {
++        return this.delegate.artifact(configureClosure);
++    }
++
++    @Override
++    public boolean isTransitive() {
++        return this.delegate.isTransitive();
++    }
++
++    @Override
++    public ModuleDependency setTransitive(boolean transitive) {
++        return this.delegate.setTransitive(transitive);
++    }
++
++    @Override
++    public DependencyArtifact artifact(Action<? super DependencyArtifact> configureAction) {
++        return delegate.artifact(configureAction);
++    }
++
++    public String getConfiguration() {
++        return getTargetConfiguration();
++    }
++
++    @Override
++    public String getTargetConfiguration() {
++        return delegate.getTargetConfiguration();
++    }
++
++    @Override
++    public void setTargetConfiguration(String configuration) {
++        delegate.setTargetConfiguration(configuration);
++    }
++
++    @Override
++    public String getGroup() {
++        return this.coordinates.getGroup();
++    }
++
++    @Override
++    public String getName() {
++        return this.coordinates.getArtifactId();
++    }
++
++    @Override
++    public String getVersion() {
++        return this.coordinates.getVersion();
++    }
++
++    @Override
++    public boolean contentEquals(Dependency dependency) {
++        return this.delegate.contentEquals(dependency);
++    }
++
++    @Override
++    public ModuleDependency copy() {
++        return this.delegate.copy();
++    }
++}
++
+--- a/com/gradle/publish/Config.java
++++ b/com/gradle/publish/Config.java
+@@ -1,7 +1,5 @@
+ package com.gradle.publish;
+ 
+-import org.apache.http.client.HttpClient;
+-import org.apache.http.impl.client.DefaultHttpClient;
+ import org.gradle.api.Project;
+ 
+ class Config {
+@@ -13,11 +11,7 @@
+ 
+     public Config(Project project) {
+         this.project = project;
+-        this.gradleVersion  = project.getGradle().getGradleVersion();
+-    }
+-
+-    public String getPluginVersion() {
+-        return "1.0.0-alpha"; //TODO:
++        this.gradleVersion = project.getGradle().getGradleVersion();
+     }
+ 
+     public String getPortalUrl() {
+@@ -25,19 +19,14 @@
+     }
+ 
+     public String getGradleVersion() {
+-        return gradleVersion;
++        return this.gradleVersion;
+     }
+ 
+-
+     public String getVersion() {
+-        if (version == null) {
+-            version = project.getVersion().toString();
++        if (this.version == null) {
++            this.version = this.project.getVersion().toString();
+         }
+-        return version;
+-    }
+-
+-    public HttpClient getHttpClient() {
+-        return new DefaultHttpClient();
++        return this.version;
+     }
+ 
+     public Long loginSleepInterval() {
+@@ -45,11 +34,11 @@
+     }
+ 
+     public Long loginMaxWait() {
+-        return Long.parseLong(System.getProperty("gradle.portal.login.wait", ""+ (5 * 1000 * 60)));
++        return Long.parseLong(System.getProperty("gradle.portal.login.wait", "300000"));
+     }
+ 
+     public Boolean versionOverride() {
+         return Boolean.parseBoolean(System.getProperty(VERSION_OVERRIDE_PROPERTY, "false"));
+-
+     }
+ }
++
+--- /dev/null
++++ b/com/gradle/publish/DependenciesBuilder.java
+@@ -0,0 +1,113 @@
++package com.gradle.publish;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Set;
++import org.apache.maven.model.Dependency;
++import org.apache.maven.model.Exclusion;
++import org.gradle.api.Project;
++import org.gradle.api.artifacts.Configuration;
++import org.gradle.api.artifacts.ConfigurationContainer;
++import org.gradle.api.artifacts.ExcludeRule;
++import org.gradle.api.artifacts.ModuleDependency;
++import org.gradle.api.artifacts.ProjectDependency;
++import org.gradle.api.publish.PublicationContainer;
++import org.gradle.api.publish.PublishingExtension;
++import org.gradle.api.publish.maven.MavenPublication;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++public class DependenciesBuilder {
++    private static final Logger LOGGER = LoggerFactory.getLogger(DependenciesBuilder.class);
++
++    public List<Dependency> buildMavenDependencies(ConfigurationContainer configurations) {
++        Configuration compileConfig = configurations.getByName("compile");
++        Configuration runtimeConfig = configurations.getByName("runtime");
++        return this.getDependencies(compileConfig, runtimeConfig);
++    }
++
++    private List<Dependency> getDependencies(Configuration compileConfig, Configuration runtimeConfig) {
++        ArrayList<Dependency> mavenDependencies = new ArrayList<Dependency>();
++        this.addUniqueScopedDependencies(mavenDependencies, compileConfig, "compile");
++        this.addUniqueScopedDependencies(mavenDependencies, runtimeConfig, "runtime");
++        return mavenDependencies;
++    }
++
++    private void addUniqueScopedDependencies(List<Dependency> mavenDependencies, Configuration config, String scope) {
++        for (org.gradle.api.artifacts.Dependency dependency : config.getAllDependencies()) {
++            org.gradle.api.artifacts.Dependency refinedDependency = dependency instanceof ProjectDependency ? this.preparePublishedProjectDependency((ProjectDependency)dependency) : dependency;
++            if (!(refinedDependency instanceof ModuleDependency) || this.isDuplicateDependency(mavenDependencies, (ModuleDependency)refinedDependency)) continue;
++            this.addDependency(mavenDependencies, (ModuleDependency)refinedDependency, scope);
++        }
++    }
++
++    private ModuleDependency preparePublishedProjectDependency(ProjectDependency projectDependency) {
++        Project project = projectDependency.getDependencyProject();
++        PublishingExtension publishingExtension = project.getExtensions().findByType(PublishingExtension.class);
++        MavenCoordinates coordinates = publishingExtension == null ? this.mavenCoordinatesFromDependencyProject(project) : this.mavenCoordinatesFromPublications(project, publishingExtension);
++        return new AugmentedCoordinatesModuleDependency(projectDependency, coordinates);
++    }
++
++    private MavenCoordinates mavenCoordinatesFromPublications(Project project, PublishingExtension publishingExtension) {
++        PublicationContainer publications = publishingExtension.getPublications();
++        MavenPublication mavenPublication = (MavenPublication)publications.iterator().next();
++        this.logIfPublicationAmbiguous(project, publications, mavenPublication);
++        return new MavenCoordinates(mavenPublication.getGroupId(), mavenPublication.getArtifactId(), mavenPublication.getVersion());
++    }
++
++    private void logIfPublicationAmbiguous(Project project, PublicationContainer publications, MavenPublication mavenPublication) {
++        if (publications.size() > 1) {
++            LOGGER.warn("Plugin depends on project '{}', but project has multiple Maven publications. Will use first publication ({}) as dependency in POM.", (Object)project.getPath(), (Object)this.buildCoordinateString(mavenPublication));
++        }
++    }
++
++    private String buildCoordinateString(MavenPublication publication) {
++        return publication.getGroupId() + ":" + publication.getArtifactId() + ":" + publication.getVersion();
++    }
++
++    private MavenCoordinates mavenCoordinatesFromDependencyProject(Project project) {
++        return new MavenCoordinates(project.getGroup().toString(), project.getName(), project.getVersion().toString());
++    }
++
++    private boolean isDuplicateDependency(List<Dependency> mavenDependencies, ModuleDependency dependency) {
++        for (Dependency mavenDependency : mavenDependencies) {
++            if (!mavenDependency.getGroupId().equals(dependency.getGroup()) || !mavenDependency.getArtifactId().equals(dependency.getName()) || !this.hasEqualOrNullVersions(mavenDependency, dependency)) continue;
++            return true;
++        }
++        return false;
++    }
++
++    private boolean hasEqualOrNullVersions(Dependency mavenDependency, ModuleDependency moduleDependency) {
++        return mavenDependency.getVersion() == moduleDependency.getVersion();
++    }
++
++    private void addDependency(List<Dependency> mavenDependencies, ModuleDependency moduleDependency, String scope) {
++        Dependency mavenDependency = new Dependency();
++        mavenDependency.setGroupId(moduleDependency.getGroup());
++        mavenDependency.setArtifactId(moduleDependency.getName());
++        mavenDependency.setVersion(moduleDependency.getVersion());
++        mavenDependency.setScope(scope);
++        this.logTransitiveDependency(moduleDependency);
++        this.addExclusions(mavenDependency, moduleDependency);
++        mavenDependencies.add(mavenDependency);
++    }
++
++    private void addExclusions(Dependency mavenDependency, ModuleDependency moduleDependency) {
++        Set<ExcludeRule> excludeRules = moduleDependency.getExcludeRules();
++        if (excludeRules != null) {
++            for (ExcludeRule excludeRule : excludeRules) {
++                Exclusion mavenExclusion = new Exclusion();
++                mavenExclusion.setGroupId(excludeRule.getGroup());
++                mavenExclusion.setArtifactId(excludeRule.getModule());
++                mavenDependency.addExclusion(mavenExclusion);
++            }
++        }
++    }
++
++    private void logTransitiveDependency(ModuleDependency moduleDependency) {
++        if (!moduleDependency.isTransitive()) {
++            LOGGER.warn("Dependency {}:{}:{} is marked as non-transitive, but this is not supported by the underlying Maven publishing mechanism", moduleDependency.getGroup(), moduleDependency.getName(), moduleDependency.getVersion());
++        }
++    }
++}
++
+--- a/com/gradle/publish/LoginTask.java
++++ b/com/gradle/publish/LoginTask.java
+@@ -1,117 +1,74 @@
+ package com.gradle.publish;
+ 
++import org.apache.commons.io.IOUtils;
++import com.gradle.publish.protocols.v1.models.login.LoginCheckRequest;
+ import com.gradle.publish.protocols.v1.models.login.LoginCheckResponse;
+-import com.gradle.publish.protocols.v1.models.login.LoginCheckRequest;
+ import com.gradle.publish.protocols.v1.models.login.LoginInitRequest;
+ import com.gradle.publish.protocols.v1.models.login.LoginInitResponse;
+-import org.apache.commons.io.IOUtils;
+-import org.apache.tools.ant.util.LayoutPreservingProperties;
++import java.io.File;
++import java.io.IOException;
++import java.net.HttpURLConnection;
++import java.net.InetAddress;
++import java.net.URL;
++import java.util.LinkedHashMap;
+ import org.gradle.api.DefaultTask;
+ import org.gradle.api.Project;
+ import org.gradle.api.tasks.TaskAction;
+-import org.slf4j.Logger;
+-import org.slf4j.LoggerFactory;
+ 
+-import java.io.*;
+-import java.net.HttpURLConnection;
+-import java.net.InetAddress;
+-import java.net.URL;
+-import java.util.Properties;
+-
+-
+-public class LoginTask extends DefaultTask {
+-    private static final Logger LOGGER = LoggerFactory.getLogger(LoginTask.class);
+-    public static String PROPERTIES_FILE_LOCATION = "com.gradle.login.properties.file";
+-    private Config ghConfig = new Config(getProject());
++public class LoginTask
++extends DefaultTask {
++    private Config ghConfig = new Config(this.getProject());
+ 
+     private boolean isLoggedIn(LoginCheckRequest loginCheckRequest) throws IOException {
+-        URL url = new URL(ghConfig.getPortalUrl() + loginCheckRequest.requestProtocolURL());
+-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
++        URL url = new URL(this.ghConfig.getPortalUrl() + loginCheckRequest.requestProtocolURL());
++        HttpURLConnection connection = (HttpURLConnection)url.openConnection();
+         connection.setRequestMethod(loginCheckRequest.getRequestMethod());
+         String response = IOUtils.toString(connection.getInputStream());
+-        LOGGER.debug("Is logged in response: " + response);
+-        LoginCheckResponse loginCheckResponse = loginCheckRequest.convertResponse(response);
+-
++        this.getLogger().debug("Is logged in response: " + response);
++        LoginCheckResponse loginCheckResponse = (LoginCheckResponse)loginCheckRequest.convertResponse(response);
+         connection.disconnect();
+-        if (loginCheckResponse.getCompleted()) {
+-            System.out.println(loginCheckResponse.getSuccessMessage());
++        if (loginCheckResponse.getCompleted().booleanValue()) {
+             String key = loginCheckResponse.getKey();
+             String secret = loginCheckResponse.getSecret();
+-
+-            updateKeySecretProperties(key, secret, loginCheckResponse.getSuccessMessage());
++            this.updateKeySecretProperties(key, secret, loginCheckResponse.getSuccessMessage());
+         }
+         return loginCheckResponse.getCompleted();
+     }
+ 
+-    //TODO: we should not do this!
+-    //TODO: MUST FIX properties storage and loading!
+-    static Properties loadProperties(File propertiesFile) throws IOException {
+-		LayoutPreservingProperties props = new LayoutPreservingProperties(System.getProperties());
+-        props.setRemoveComments(true);
+-        if (propertiesFile == null || !propertiesFile.exists()) {
+-            return props;
+-        }
+-        InputStream in = null;
+-        try {
+-            in = new FileInputStream(propertiesFile);
+-            props.load(in);
+-            return props;
+-        } finally {
+-            if (in != null) in.close();
+-        }
+-    }
+-
+-    static File getDefaultPropertiesFile(Project project) {
+-        String overridePropertiesFileProp = System.getProperty(PROPERTIES_FILE_LOCATION);
+-        if (overridePropertiesFileProp != null) {
+-            return new File(overridePropertiesFileProp);
+-        } else {
+-            File projectPropFile = new File(project.getProjectDir(), project.GRADLE_PROPERTIES);
+-            if (projectPropFile != null && projectPropFile.exists()) {
+-                return projectPropFile;
+-            } else {
+-                File defaultGradleDir = project.getGradle().getGradleUserHomeDir();
+-                File gradleHomeFile = new File(defaultGradleDir, project.GRADLE_PROPERTIES);
+-                return gradleHomeFile;
+-            }
+-        }
++    static File getGradleHomePropertiesFile(Project project) {
++        File defaultGradleDir = project.getGradle().getGradleUserHomeDir();
++        return new File(defaultGradleDir, "gradle.properties");
+     }
+ 
+     private void updateKeySecretProperties(String key, String secret, String message) throws IOException {
+-        OutputStream out = null;
+-        try {
+-            File propertiesFile = getDefaultPropertiesFile(getProject());
+-            Properties props = loadProperties(propertiesFile);
+-            props.setProperty(PublishTask.GRADLE_PUBLISH_KEY, key);
+-            props.setProperty(PublishTask.GRADLE_PUBLISH_SECRET, secret);
+-            LOGGER.debug("Updating key and secret in file: " + propertiesFile.getAbsolutePath());
+-            out = new FileOutputStream(propertiesFile);
+-            props.store(out, "Updated secret and key with server message: " + message);
+-        } finally {
+-            if (out != null) out.close();
+-        }
++        File propertiesFile = LoginTask.getGradleHomePropertiesFile(this.getProject());
++        this.getLogger().debug("Updating key and secret in file: " + propertiesFile.getAbsolutePath());
++        LinkedHashMap<String, String> props = new LinkedHashMap<String, String>();
++        props.put("gradle.publish.key", key);
++        props.put("gradle.publish.secret", secret);
++        PropertiesStore.append(propertiesFile, props, "Updated secret and key with server message: " + message);
++        this.getLogger().quiet("Your publishing API keys have been written to: " + propertiesFile.getAbsolutePath());
+     }
++
+     @TaskAction
+     public void login() throws IOException, InterruptedException {
+         String keyName = InetAddress.getLocalHost().getHostName();
+         LoginInitRequest request = new LoginInitRequest(keyName);
+-        URL url = new URL(ghConfig.getPortalUrl() + request.requestProtocolURL());
+-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
++        URL url = new URL(this.ghConfig.getPortalUrl() + request.requestProtocolURL());
++        HttpURLConnection connection = (HttpURLConnection)url.openConnection();
+         connection.setRequestMethod(request.getRequestMethod());
+         String stringResponse = IOUtils.toString(connection.getInputStream());
+-		int status = connection.getResponseCode();
+-        LOGGER.debug("Login response: " + stringResponse);
+-        LoginInitResponse apiResponse = Util.convertResponse(request, url, stringResponse, status);
+-        System.out.println("\nTo update credentials, paste the following URL in your browser:\n\n"+
+-                 "   " + apiResponse.getValidateUrl() + "\n" +
+-                 "\n");
++        int status = connection.getResponseCode();
++        this.getLogger().debug("Login response: " + stringResponse);
++        LoginInitResponse apiResponse = (LoginInitResponse)Util.convertResponse(request, url, stringResponse, status);
++        File propertiesFile = LoginTask.getGradleHomePropertiesFile(this.getProject());
++        this.getLogger().quiet("\nTo add your publishing API keys to " + propertiesFile.getAbsolutePath() + ", open the following URL in your browser:\n\n" + "   " + apiResponse.getValidateUrl() + "\n" + "\n");
+         connection.disconnect();
+         Long startTime = System.currentTimeMillis();
+-        while (!isLoggedIn(apiResponse.getNextRequest()) &&
+-                (System.currentTimeMillis() - startTime) < ghConfig.loginMaxWait())  {
+-            Thread.sleep(ghConfig.loginSleepInterval());
+-            LOGGER.trace("Trying login again: " + apiResponse.getToken());
++        while (!this.isLoggedIn(apiResponse.getNextRequest()) && System.currentTimeMillis() - startTime < this.ghConfig.loginMaxWait()) {
++            Thread.sleep(this.ghConfig.loginSleepInterval());
++            this.getLogger().trace("Trying login again: " + apiResponse.getToken());
+         }
+     }
++}
+ 
+-}
+--- a/com/gradle/publish/MavenCoordinates.java
++++ b/com/gradle/publish/MavenCoordinates.java
+@@ -5,6 +5,15 @@
+     private String groupId;
+     private String artifactId;
+     private String version;
++
++    public MavenCoordinates() {
++    }
++
++    public MavenCoordinates(String groupId, String artifactId, String version) {
++        this.groupId = groupId;
++        this.artifactId = artifactId;
++        this.version = version;
++    }
+ 
+     public String getGroupId() {
+         return groupId;
+--- /dev/null
++++ b/com/gradle/publish/MissingDependencyVersionException.java
+@@ -0,0 +1,9 @@
++package com.gradle.publish;
++
++public class MissingDependencyVersionException
++extends RuntimeException {
++    public MissingDependencyVersionException(String message) {
++        super(message);
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/OAuthHttpClient.java
+@@ -0,0 +1,69 @@
++package com.gradle.publish;
++
++import com.gradle.protocols.ServerResponseBase;
++import oauth.signpost.basic.DefaultOAuthConsumer;
++import oauth.signpost.exception.OAuthException;
++import org.apache.commons.io.IOUtils;
++import com.gradle.publish.protocols.v1.models.ClientPostRequest;
++import java.io.OutputStream;
++import java.net.HttpURLConnection;
++import java.net.URI;
++import java.net.URL;
++import org.gradle.api.logging.Logger;
++import org.gradle.api.logging.Logging;
++
++public class OAuthHttpClient {
++    private static final Logger LOGGER = Logging.getLogger(OAuthHttpClient.class);
++    private static final String UTF_8 = "UTF-8";
++    private static final String CONSUMER_KEY = "gradle";
++    private static final String CONSUMER_SECRET = "gradle";
++    private final URI baseUrl;
++    private final String publishKey;
++    private final String publishSecret;
++
++    public OAuthHttpClient(String baseUrl, String publishKey, String publishSecret) {
++        this.baseUrl = URI.create(baseUrl);
++        this.publishKey = publishKey;
++        this.publishSecret = publishSecret;
++    }
++
++    private void sign(HttpURLConnection con) {
++        DefaultOAuthConsumer consumer = new DefaultOAuthConsumer("gradle", "gradle");
++        consumer.setTokenWithSecret(this.publishKey, this.publishSecret);
++        try {
++            consumer.sign(con);
++        }
++        catch (OAuthException e) {
++            throw new RuntimeException("Error signing request", e);
++        }
++    }
++
++    public <T extends ServerResponseBase> T send(ClientPostRequest<T> postRequest) throws Exception {
++        String requestJson = postRequest.getPostJsonString();
++        byte[] requestBytes = requestJson.getBytes(UTF_8);
++        URL url = this.baseUrl.resolve(postRequest.requestProtocolURL()).toURL();
++        HttpURLConnection con = (HttpURLConnection)url.openConnection();
++        con.setRequestMethod("POST");
++        con.setDoOutput(true);
++        con.addRequestProperty("Content-Type", postRequest.getContentType());
++        con.addRequestProperty("Content-Length", String.valueOf(requestBytes.length));
++        this.sign(con);
++        con.connect();
++        OutputStream os = con.getOutputStream();
++        os.write(requestBytes);
++        os.close();
++        int statusCode = con.getResponseCode();
++        boolean error = statusCode >= 400 || statusCode < 200;
++        String responseJson = IOUtils.toString(error ? con.getErrorStream() : con.getInputStream(), UTF_8);
++        LOGGER.debug("Signed post response with code: " + statusCode + " was: " + responseJson);
++        ServerResponseBase apiResponse = (ServerResponseBase)Util.convertResponse(postRequest, url.toExternalForm(), responseJson, statusCode);
++        if (statusCode == 401) {
++            throw new RuntimeException("Unauthorized!\n  Login from command line using:\n    gradle login\n  or login and download user API keys on:\n    " + this.baseUrl + "/user/login");
++        }
++        if (error) {
++            ResponseUtil.assertValidResponse("Failed to post to server.", apiResponse);
++        }
++        return (T)apiResponse;
++    }
++}
++
+--- a/com/gradle/publish/PluginId.java
++++ b/com/gradle/publish/PluginId.java
+@@ -1,98 +1,92 @@
+ package com.gradle.publish;
+ 
+-import com.google.common.base.CharMatcher;
+-
+-import static com.google.common.base.CharMatcher.anyOf;
+-import static com.google.common.base.CharMatcher.inRange;
+ 
+ public class PluginId {
+-
+-    public static final String ID_SEPARATOR_ON_START_OR_END = "cannot begin or end with '" + PluginId.SEPARATOR + "'";
+-    public static final String DOUBLE_SEPARATOR = "cannot contain '" + PluginId.SEPARATOR + PluginId.SEPARATOR + "'";
+-
++    public static final String ID_SEPARATOR_ON_START_OR_END = "cannot begin or end with '.'";
++    public static final String DOUBLE_SEPARATOR = "cannot contain '..'";
+     public static final String PLUGIN_ID_VALID_CHARS_DESCRIPTION = "ASCII alphanumeric characters, '.', '_' and '-'";
+-    public static final CharMatcher INVALID_PLUGIN_ID_CHAR_MATCHER = inRange('a', 'z')
+-        .or(inRange('A', 'Z'))
+-        .or(inRange('0', '9'))
+-        .or(anyOf(".-_"))
+-        .negate();
+     public static final String SEPARATOR = ".";
+-
+     private final String value;
+ 
+-    // Only use when id is guaranteed to be valid, prefer of()
+     public PluginId(String value) {
+         this.value = value;
+     }
+ 
+     public static PluginId of(String value) throws InvalidPluginIdException {
+-        validate(value);
++        PluginId.validate(value);
+         return new PluginId(value);
+     }
+ 
+     public static void validate(String value) throws InvalidPluginIdException {
+         if (value.startsWith(SEPARATOR) || value.endsWith(SEPARATOR)) {
+             throw new InvalidPluginIdException(value, ID_SEPARATOR_ON_START_OR_END);
+-        } else if (value.contains(PluginId.SEPARATOR + PluginId.SEPARATOR)) {
++        }
++        if (value.contains("..")) {
+             throw new InvalidPluginIdException(value, DOUBLE_SEPARATOR);
+-        } else {
+-            int invalidCharIndex = PluginId.INVALID_PLUGIN_ID_CHAR_MATCHER.indexIn(value);
+-            if (invalidCharIndex >= 0) {
+-                char invalidChar = value.charAt(invalidCharIndex);
+-                throw new InvalidPluginIdException(value, invalidPluginIdCharMessage(invalidChar));
+-            }
++        }
++        Character invalidChar = PluginId.invalidChar(value);
++        if (invalidChar != null) {
++            throw new InvalidPluginIdException(value, PluginId.invalidPluginIdCharMessage(invalidChar.charValue()));
+         }
+     }
+ 
+     public static String invalidPluginIdCharMessage(char invalidChar) {
+-        return "contains invalid char '" + invalidChar + "' (only " + PluginId.PLUGIN_ID_VALID_CHARS_DESCRIPTION + " characters are valid)";
++        return "contains invalid char '" + invalidChar + "' (only " + PLUGIN_ID_VALID_CHARS_DESCRIPTION + " characters are valid)";
+     }
+ 
+     public boolean isQualified() {
+-        return value.contains(PluginId.SEPARATOR);
++        return this.value.contains(SEPARATOR);
+     }
+ 
+     public PluginId maybeQualify(String qualification) {
+-        return isQualified() ? this : new PluginId(qualification + PluginId.SEPARATOR + value);
++        return this.isQualified() ? this : new PluginId(qualification + SEPARATOR + this.value);
+     }
+ 
+     public String getNamespace() {
+-        return isQualified() ? value.substring(0, value.lastIndexOf(SEPARATOR)) : null;
++        return this.isQualified() ? this.value.substring(0, this.value.lastIndexOf(SEPARATOR)) : null;
+     }
+ 
+     public boolean inNamespace(String namespace) {
+-        return isQualified() && getNamespace().equals(namespace);
++        return this.isQualified() && this.getNamespace().equals(namespace);
+     }
+ 
+     public String getName() {
+-        return isQualified() ? value.substring(value.lastIndexOf(PluginId.SEPARATOR) + 1) : value;
++        return this.isQualified() ? this.value.substring(this.value.lastIndexOf(SEPARATOR) + 1) : this.value;
+     }
+ 
+     public PluginId getUnqualified() {
+-        return isQualified() ? new PluginId(getName()) : this;
++        return this.isQualified() ? new PluginId(this.getName()) : this;
+     }
+ 
+-    @Override
+     public String toString() {
+-        return value;
++        return this.value;
+     }
+ 
+-    @Override
+     public boolean equals(Object o) {
+         if (this == o) {
+             return true;
+         }
+-        if (o == null || getClass() != o.getClass()) {
++        if (o == null || this.getClass() != o.getClass()) {
+             return false;
+         }
+-
+-        PluginId pluginId = (PluginId) o;
+-
+-        return value.equals(pluginId.value);
++        PluginId pluginId = (PluginId)o;
++        return this.value.equals(pluginId.value);
+     }
+ 
+-    @Override
+     public int hashCode() {
+-        return value.hashCode();
++        return this.value.hashCode();
++    }
++
++    private static Character invalidChar(String src) {
++        for (char c : src.toCharArray()) {
++            if (PluginId.inRange('A', 'Z', c) || PluginId.inRange('a', 'z', c) || PluginId.inRange('0', '9', c) || c == '.' || c == '-' || c == '_') continue;
++            return Character.valueOf(c);
++        }
++        return null;
++    }
++
++    private static boolean inRange(char start, char end, char c) {
++        return c >= start && c <= end;
+     }
+ }
++
+--- a/com/gradle/publish/PluginPublishValidator.java
++++ b/com/gradle/publish/PluginPublishValidator.java
+@@ -1,27 +1,19 @@
+ package com.gradle.publish;
+ 
+-import com.google.common.base.Joiner;
+-import com.google.common.collect.ImmutableList;
+-import com.google.common.collect.ImmutableSet;
+-import com.gradle.publish.protocols.v1.models.publish.PublishMavenCoordinates;
+-import com.gradle.publish.protocols.v1.models.publish.PublishNewVersionRequest;
+-import org.gradle.api.Project;
+-
++import java.util.Arrays;
+ import java.util.Collection;
+-import java.util.List;
++import java.util.Collections;
++import java.util.HashSet;
+ import java.util.Set;
+ import java.util.regex.Pattern;
+ 
+-import static com.google.common.collect.Sets.newHashSet;
+-import static com.gradle.publish.Util.isBlank;
+-
+ public class PluginPublishValidator {
+-    private static final Collection<String> FORBIDDEN_NAMESPACES =
+-        ImmutableList.of("org.gradle", "com.gradleware", "com.gradle");
+-
++    private static final Collection<String> FORBIDDEN_NAMESPACES = Collections.unmodifiableList(Arrays.asList("org.gradle", "com.gradleware", "com.gradle"));
+     private final String projectVersion;
+     private final boolean skipNamespaceCheck;
+     private final boolean versionOverride;
++    private static final Pattern MAVEN_ID_REGEX = Pattern.compile("[A-Za-z0-9_\\-.]+");
++    public static final Set<String> ILLEGAL_TAGS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("gradle", "plugin")));
+ 
+     public PluginPublishValidator(String projectVersion, boolean skipNamespaceCheck, boolean versionOverride) {
+         this.projectVersion = projectVersion;
+@@ -29,166 +21,106 @@
+         this.versionOverride = versionOverride;
+     }
+ 
+-    // taken directly from http://svn.apache.org/repos/asf/maven/maven-2/branches/maven-2.2.x/maven-project/src/main/java/org/apache/maven/project/validation/DefaultModelValidator.java
+-    // thanks StackOverflow! http://stackoverflow.com/a/2112506
+-    private static final Pattern MAVEN_ID_REGEX = Pattern.compile("[A-Za-z0-9_\\-.]+");
+-
+-    public void validateMavenCoordinates(String groupId, String artifactId, String version,
+-                                         MavenCoordinates coordinates) {
+-        if (isBlank(groupId)) {
+-            throw new IllegalArgumentException("Cannot publish artifacts as no group ID set.\n"
+-                + "Please set the group at the project level or the group ID in the\n"
+-                + "mavenCoordinates block inside your pluginBundle config.");
++    public void validateMavenCoordinates(String groupId, String artifactId, String version, MavenCoordinates coordinates) {
++        String specifiedArtifactId;
++        if (Util.isBlank(groupId)) {
++            throw new IllegalArgumentException("Cannot publish artifacts as no group ID set.\nPlease set the group at the project level or the group ID in the\nmavenCoordinates block inside your pluginBundle config.");
+         }
+         if (!MAVEN_ID_REGEX.matcher(groupId).matches()) {
+-            boolean specifiedGroupId = coordinates != null && !isBlank(coordinates.getGroupId());
+-            String extraHelp = specifiedGroupId ? "" :
+-                "\nBy default the project group is used as the group ID. You can override this by setting"
+-                    + "\nthe groupId property in the mavenCoordinates block inside your pluginBundle config.";
+-            throw new IllegalArgumentException(
+-                "Cannot publish artifacts as group ID '" + groupId + "' is invalid.\n"
+-                    + "Valid group IDs may include alphanumeric characters, numbers, dashes,\n"
+-                    + "underscores and dots." + extraHelp);
++            boolean specifiedGroupId = coordinates != null && !Util.isBlank(coordinates.getGroupId());
++            String extraHelp = specifiedGroupId ? "" : "\nBy default the project group is used as the group ID. You can override this by setting\nthe groupId property in the mavenCoordinates block inside your pluginBundle config.";
++            throw new IllegalArgumentException("Cannot publish artifacts as group ID '" + groupId + "' is invalid.\n" + "Valid group IDs may include alphanumeric characters, numbers, dashes,\n" + "underscores and dots." + extraHelp);
+         }
+-        if (failsNamespaceCheck(groupId)) {
+-            throw new IllegalArgumentException(
+-                "Cannot publish artifacts as group ID '" + groupId + "' is not allowed.\n"
+-                    + "Group IDs cannot begin with org.gradle, com.gradleware, com.gradle");
++        if (this.failsNamespaceCheck(groupId)) {
++            throw new IllegalArgumentException("Cannot publish artifacts as group ID '" + groupId + "' is not allowed.\n" + "Group IDs cannot begin with org.gradle, com.gradleware, com.gradle");
+         }
+-
+-        String specifiedArtifactId = coordinates != null ? coordinates.getArtifactId() : null;
++        String string = specifiedArtifactId = coordinates != null ? coordinates.getArtifactId() : null;
+         if (!MAVEN_ID_REGEX.matcher(artifactId).matches()) {
+-            String extraHelp = !isBlank(specifiedArtifactId) ? "" :
+-                "\nBy default the project name is used as the artifact ID. You can override this by setting"
+-                    + "\nthe artifactId property in the mavenCoordinates block inside your pluginBundle config.";
+-            throw new IllegalArgumentException(
+-                "Cannot publish artifacts as artifact ID '" + artifactId + "' is invalid.\n"
+-                    + "Valid artifact IDs may include alphanumeric characters, numbers, dashes,\n"
+-                    + "underscores and dots." + extraHelp);
++            String extraHelp = !Util.isBlank(specifiedArtifactId) ? "" : "\nBy default the project name is used as the artifact ID. You can override this by setting\nthe artifactId property in the mavenCoordinates block inside your pluginBundle config.";
++            throw new IllegalArgumentException("Cannot publish artifacts as artifact ID '" + artifactId + "' is invalid.\n" + "Valid artifact IDs may include alphanumeric characters, numbers, dashes,\n" + "underscores and dots." + extraHelp);
+         }
+-
+-        if (isBlank(version) || version.equals("unspecified")) {
+-            throw new IllegalArgumentException("Cannot publish artifacts as no version set.\n"
+-                + "Please set the version at the project level or in the mavenCoordinates block\n"
+-                + "inside your pluginBundle config.");
+-
++        if (Util.isBlank(version) || version.equals("unspecified")) {
++            throw new IllegalArgumentException("Cannot publish artifacts as no version set.\nPlease set the version at the project level or in the mavenCoordinates block\ninside your pluginBundle config.");
+         }
+     }
+ 
+     public void validateBundle(PluginBundleExtension bundleConfig) {
+         if (bundleConfig.getPlugins().isEmpty()) {
+-            throw new IllegalArgumentException(
+-                "No plugins defined. Please declare at least one plugin in a " +
+-                    PublishPlugin.PLUGIN_BUNDLE_EXTENSION_NAME + " plugins block");
++            throw new IllegalArgumentException("No plugins defined. Please declare at least one plugin in a pluginBundle plugins block");
+         }
+-        if (isBlank(bundleConfig.getWebsite())) {
+-            throw new IllegalArgumentException(
+-                "Plugin bundle has no website, please set the website property in the pluginBundle config.\n"
+-                    + "Example: website = 'https://github.com/username/repo'");
+-
++        if (Util.isBlank(bundleConfig.getWebsite())) {
++            throw new IllegalArgumentException("Plugin bundle has no website, please set the website property in the pluginBundle config.\nExample: website = 'https://github.com/username/repo'");
+         }
+-        if (isBlank(bundleConfig.getVcsUrl())) {
+-            throw new IllegalArgumentException(
+-                "Plugin bundle has no VCS URL, please set the vcsUrl property in the pluginBundle config.\n"
+-                    + "Example: vcsUrl = 'https://github.com/username/repo'");
+-
++        if (Util.isBlank(bundleConfig.getVcsUrl())) {
++            throw new IllegalArgumentException("Plugin bundle has no VCS URL, please set the vcsUrl property in the pluginBundle config.\nExample: vcsUrl = 'https://github.com/username/repo'");
+         }
+-        validatePluginIdUniqueness(bundleConfig);
+-        for(PluginConfig plugin : bundleConfig.getPlugins()) {
+-            validatePluginConfig(bundleConfig, plugin);
++        this.validatePluginIdUniqueness(bundleConfig);
++        for (PluginConfig plugin : bundleConfig.getPlugins()) {
++            this.validatePluginConfig(bundleConfig, plugin);
+         }
+     }
+ 
+-    public static final Set<String> ILLEGAL_TAGS = ImmutableSet.of("gradle", "plugin");
+-
+     private void validateTags(PluginBundleExtension bundleConfig, PluginConfig plugin) {
+         Collection<String> configTags = plugin.getTags();
+-        if(configTags.isEmpty()) {
++        if (configTags.isEmpty()) {
+             configTags = bundleConfig.getTags();
+         }
+         if (configTags.isEmpty()) {
+-            throw new IllegalArgumentException(
+-                "Plugin bundle has no tags, please set the tags property in the pluginBundle config.\n"
+-                    + "Example: tags = ['test', 'integration']");
++            throw new IllegalArgumentException("Plugin bundle has no tags, please set the tags property in the pluginBundle config.\nExample: tags = ['test', 'integration']");
+         }
+-
+-        for(String tag : configTags) {
+-            if (!ILLEGAL_TAGS.contains(tag.toLowerCase())) {
+-                // at least one valid tag
+-                return;
+-            }
++        for (String tag : configTags) {
++            if (ILLEGAL_TAGS.contains(tag.toLowerCase())) continue;
++            return;
+         }
+-        throw new IllegalArgumentException(
+-            "Plugin bundle has no valid tags, please set the tags property in the pluginBundle config.\n"
+-                + "Tags of \"gradle\" and \"plugin\" are ignored."
+-                + "Example: tags = ['test', 'integration']");
++        throw new IllegalArgumentException("Plugin bundle has no valid tags, please set the tags property in the pluginBundle config.\nTags of \"gradle\" and \"plugin\" are ignored.Example: tags = ['test', 'integration']");
+     }
+-
+ 
+     public void validatePluginConfig(PluginBundleExtension bundleConfig, PluginConfig plugin) {
+         String pluginName = plugin.getName();
+-        validatePluginId(pluginName, plugin.getId());
+-        String pluginVersion = plugin.getVersion() != null
+-            ? plugin.getVersion()
+-            : projectVersion;
+-        validateVersion(plugin.getName(), pluginVersion);
+-
+-        if (isBlank(plugin.getDisplayName())) {
+-            throw new IllegalArgumentException("Plugin " + plugin.getName()
+-                + " has no display name, please set the displayName property in the plugin config.\n"
+-                + "Example: displayName = 'My Widget Plugin'");
++        this.validatePluginId(pluginName, plugin.getId());
++        String pluginVersion = plugin.getVersion() != null ? plugin.getVersion() : this.projectVersion;
++        this.validateVersion(plugin.getName(), pluginVersion);
++        if (Util.isBlank(plugin.getDisplayName())) {
++            throw new IllegalArgumentException("Plugin " + plugin.getName() + " has no display name, please set the displayName property in the plugin config.\n" + "Example: displayName = 'My Widget Plugin'");
+         }
+-
+         String desc = plugin.getDescription();
+-        desc = desc != null ? desc : bundleConfig.getDescription();
+-        if (isBlank(desc)) {
+-            throw new IllegalArgumentException("Plugin " + plugin.getName()
+-                + " has no description, please set the description property\n"
+-                + "in the plugin config or the pluginBundle config.\n"
+-                + "Example: description = 'This plugin adds some tasks and makes you coffee'");
++        String string = desc = desc != null ? desc : bundleConfig.getDescription();
++        if (Util.isBlank(desc)) {
++            throw new IllegalArgumentException("Plugin " + plugin.getName() + " has no description, please set the description property\n" + "in the plugin config or the pluginBundle config.\n" + "Example: description = 'This plugin adds some tasks and makes you coffee'");
+         }
+-        validateTags(bundleConfig, plugin);
++        this.validateTags(bundleConfig, plugin);
+     }
+ 
+     private void validateVersion(String pluginName, String version) {
+-        if (versionOverride) {
++        if (this.versionOverride) {
+             return;
+         }
+         String regExp = "[a-zA-Z0-9\\-\\.\\[\\]\\:\\+]*";
+         String numberRegExp = ".*?[0-9].*?";
+-        if (isBlank(version) || version.equals("unspecified")) {
+-            throw new IllegalArgumentException("Plugin " + pluginName + " does not define a version.\n"
+-                + "Please set the version property in the plugin config, or set the project version");
++        if (Util.isBlank(version) || version.equals("unspecified")) {
++            throw new IllegalArgumentException("Plugin " + pluginName + " does not define a version.\n" + "Please set the version property in the plugin config, or set the project version");
+         }
+-        if (!version.matches(numberRegExp) || !version.matches(regExp) || version.length () > 20) {
+-            throw new RuntimeException("Invalid version '"+version+"'. Set 'version' property " +
+-                "string must with a string that: 1) is more than 1 and less than 20 " +
+-                "characters long; 2) includes a number; and 3) that matches the regular " +
+-                "expression: " + regExp);
++        if (!version.matches(numberRegExp) || !version.matches(regExp) || version.length() > 20) {
++            throw new RuntimeException("Invalid version '" + version + "'. Set 'version' property " + "string must with a string that: 1) is more than 1 and less than 20 " + "characters long; 2) includes a number; and 3) that matches the regular " + "expression: " + regExp);
+         }
+     }
+ 
+-
+     private void validatePluginId(String pluginName, String pluginId) {
+         if (pluginId == null || pluginId.isEmpty()) {
+-            throw new IllegalArgumentException("Plugin " + pluginName +
+-                " does not define a plugin ID. Please set the 'id' property in the plugin config");
++            throw new IllegalArgumentException("Plugin " + pluginName + " does not define a plugin ID. Please set the 'id' property in the plugin config");
+         }
+         PluginId id = PluginId.of(pluginId);
+         if (!id.isQualified()) {
+-            throw new InvalidPluginIdException(pluginId,
+-                "Plugin IDs should be namespaced, e.g. 'com.example." + pluginId + "'");
++            throw new InvalidPluginIdException(pluginId, "Plugin IDs should be namespaced, e.g. 'com.example." + pluginId + "'");
+         }
+-        if (failsNamespaceCheck(pluginId)) {
+-            throw new InvalidPluginIdException(pluginId,
+-                "cannot begin with " + Joiner.on(", ").join(FORBIDDEN_NAMESPACES));
++        if (this.failsNamespaceCheck(pluginId)) {
++            throw new InvalidPluginIdException(pluginId, "cannot begin with " + FORBIDDEN_NAMESPACES);
+         }
+     }
+ 
+     private void validatePluginIdUniqueness(PluginBundleExtension bundleConfig) {
+-        // make sure we don't have multiple plugins with the same id
+-        Set<String> usedPluginIds = newHashSet();
+-        for(PluginConfig plugin : bundleConfig.getPlugins()) {
++        HashSet<String> usedPluginIds = new HashSet<String>();
++        for (PluginConfig plugin : bundleConfig.getPlugins()) {
+             String pluginId = plugin.getId();
+             if (usedPluginIds.contains(pluginId)) {
+                 throw new InvalidPluginIdException(pluginId, "multiple plugins are using the same ID");
+@@ -198,14 +130,14 @@
+     }
+ 
+     private boolean failsNamespaceCheck(String id) {
+-        if (!skipNamespaceCheck) {
++        if (!this.skipNamespaceCheck) {
+             id = id.toLowerCase();
+-            for(String ns : FORBIDDEN_NAMESPACES) {
+-                if (id.equals(ns) || id.startsWith(ns + ".")) {
+-                    return true;
+-                }
++            for (String ns : FORBIDDEN_NAMESPACES) {
++                if (!id.equals(ns) && !id.startsWith(ns + ".")) continue;
++                return true;
+             }
+         }
+         return false;
+     }
+ }
++
+--- a/com/gradle/publish/PomWriter.java
++++ b/com/gradle/publish/PomWriter.java
+@@ -1,100 +1,124 @@
+ package com.gradle.publish;
+ 
+ import com.gradle.publish.protocols.v1.models.publish.PublishMavenCoordinates;
+-import org.gradle.api.artifacts.*;
+-import org.gradle.api.artifacts.maven.Conf2ScopeMappingContainer;
+-import org.gradle.api.plugins.JavaPlugin;
++import java.io.File;
++import java.io.IOException;
++import java.util.List;
++import javax.xml.parsers.DocumentBuilderFactory;
++import javax.xml.parsers.ParserConfigurationException;
++import javax.xml.transform.Transformer;
++import javax.xml.transform.TransformerFactory;
++import javax.xml.transform.dom.DOMSource;
++import javax.xml.transform.stream.StreamResult;
+ import org.apache.maven.model.Dependency;
+ import org.apache.maven.model.Exclusion;
+-import org.apache.maven.project.MavenProject;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+-
+-import java.io.File;
+-import java.io.FileWriter;
+-import java.io.IOException;
+-import java.util.ArrayList;
+-import java.util.List;
+-import java.util.Set;
+-
+-import static java.lang.String.format;
++import org.w3c.dom.Document;
++import org.w3c.dom.Element;
+ 
+ public class PomWriter {
+-	private static final Logger LOGGER = LoggerFactory.getLogger(PomWriter.class);
++    private static final Logger LOGGER = LoggerFactory.getLogger(PomWriter.class);
++    private Document doc;
+ 
+-	private final ConfigurationContainer configurations;
++    public void writePom(File pomFile, PublishMavenCoordinates coordinates, List<Dependency> mavenDependencies) throws IOException {
++        this.createPomDocument(coordinates, mavenDependencies);
++        this.writeFile(pomFile);
++    }
+ 
+-	public PomWriter(ConfigurationContainer configurations) {
+-		this.configurations = configurations;
+-	}
++    private void createPomDocument(PublishMavenCoordinates coordinates, List<Dependency> mavenDependencies) {
++        Element domDocument = this.createDomDocument();
++        this.appendTextNode(domDocument, "modelVersion", "4.0.0");
++        this.appendTextNode(domDocument, "groupId", coordinates.getGroupId());
++        this.appendTextNode(domDocument, "artifactId", coordinates.getArtifactId());
++        this.appendTextNode(domDocument, "version", coordinates.getVersion());
++        if (mavenDependencies != null && !mavenDependencies.isEmpty()) {
++            Element dependenciesElement = this.doc.createElement("dependencies");
++            domDocument.appendChild(dependenciesElement);
++            for (Dependency mavenDependency : mavenDependencies) {
++                this.addDependency(dependenciesElement, mavenDependency);
++            }
++        }
++    }
+ 
+-	public MavenProject makeMavenProject(PublishMavenCoordinates coords) {
+-		Configuration compile = configurations.getByName(JavaPlugin.COMPILE_CONFIGURATION_NAME);
+-		Configuration runtime = configurations.getByName(JavaPlugin.RUNTIME_CONFIGURATION_NAME);
+-		return makeMavenProject(coords.getGroupId(), coords.getArtifactId(), coords.getVersion(),
+-			compile, runtime);
+-	}
++    private void addDependency(Element dependenciesElement, Dependency mavenDependency) {
++        Element dependencyElement = this.doc.createElement("dependency");
++        dependenciesElement.appendChild(dependencyElement);
++        this.appendTextNode(dependencyElement, "groupId", mavenDependency.getGroupId());
++        this.appendTextNode(dependencyElement, "artifactId", mavenDependency.getArtifactId());
++        if (mavenDependency.getVersion() == null) {
++            PomWriter.logMissingDependencyVersionHint(mavenDependency);
++            throw new MissingDependencyVersionException("No version found for " + mavenDependency.getGroupId() + ":" + mavenDependency.getArtifactId() + " on pom generation.");
++        }
++        this.appendTextNode(dependencyElement, "version", mavenDependency.getVersion());
++        this.appendTextNodeIfPresent(dependencyElement, "classifier", mavenDependency.getClassifier());
++        this.appendTextNodeIfPresent(dependencyElement, "scope", mavenDependency.getScope());
++        this.appendTextNodeIfPresent(dependencyElement, "type", mavenDependency.getType());
++        this.appendTextNodeIfPresent(dependencyElement, "optional", String.valueOf(mavenDependency.isOptional()));
++        List<Exclusion> exclusions = mavenDependency.getExclusions();
++        if (exclusions != null && !exclusions.isEmpty()) {
++            Element exclusionsElement = this.doc.createElement("exclusions");
++            dependencyElement.appendChild(exclusionsElement);
++            for (Exclusion exclusion : exclusions) {
++                Element exclusionElement = this.doc.createElement("exclusion");
++                exclusionsElement.appendChild(exclusionElement);
++                this.appendTextNodeIfPresent(exclusionElement, "groupId", exclusion.getGroupId());
++                this.appendTextNodeIfPresent(exclusionElement, "artifactId", exclusion.getArtifactId());
++            }
++        }
++    }
+ 
+-	public MavenProject makeMavenProject(String groupId, String artifactId, String version,
+-						 Configuration compile, Configuration runtime) {
+-		MavenProject mavenProject = new MavenProject();
+-		mavenProject.setGroupId(groupId);
+-		mavenProject.setArtifactId(artifactId);
+-		mavenProject.setVersion(version);
+-		mavenProject.setDependencies(getDependencies(compile, runtime));
+-		return mavenProject;
+-	}
++    private static void logMissingDependencyVersionHint(Dependency dependency) {
++        LOGGER.info("Could not resolve the version of: " + dependency.getGroupId() + ":" + dependency.getArtifactId());
++        LOGGER.info("Use the following workaround to resolve this version for pom generation:");
++        LOGGER.info("  http://plugins.gradle.org/help/plugin/missing-dependency-version");
++    }
+ 
+-	private List<Dependency> getDependencies(Configuration compile, Configuration runtime) {
+-		List<Dependency> mavenDeps = new ArrayList<Dependency>();
+-		addDependencies(mavenDeps, compile, Conf2ScopeMappingContainer.COMPILE);
+-		addDependencies(mavenDeps, runtime, Conf2ScopeMappingContainer.RUNTIME);
+-		return mavenDeps;
+-	}
++    private static boolean hasValue(String val) {
++        return val != null && !val.isEmpty();
++    }
+ 
+-	private void addDependencies(List<Dependency> mavenDeps, Configuration config, String scope) {
+-		for(org.gradle.api.artifacts.Dependency dep : config.getDependencies()) {
+-			if(dep instanceof ModuleDependency) {
+-				addDependency(mavenDeps, (ModuleDependency) dep, scope);
+-			}
+-		}
+-	}
++    private Element createDomDocument() {
++        try {
++            this.doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().getDOMImplementation().createDocument("http://maven.apache.org/POM/4.0.0", "project", null);
++        }
++        catch (ParserConfigurationException e) {
++            PomWriter.handleXmlException(e);
++        }
++        Element project = this.doc.getDocumentElement();
++        project.setAttributeNS("http://www.w3.org/2001/XMLSchema-instance", "xsi:schemaLocation", "http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd");
++        return project;
++    }
+ 
+-	private void addDependency(List<Dependency> mavenDeps,
+-							   ModuleDependency dep, String scope) {
+-		Dependency mavenDep = new Dependency();
+-		mavenDep.setGroupId(dep.getGroup());
+-		mavenDep.setArtifactId(dep.getName());
+-		mavenDep.setVersion(dep.getVersion());
+-		mavenDep.setScope(scope);
+-		if(!dep.isTransitive()) {
+-			LOGGER.warn(format("Dependency %s:%s:%s is marked as non-transitive, but this is not"
+-				+ "supported by the underlying Maven publishing mechanism",
+-				dep.getGroup(), dep.getName(), dep.getVersion()));
+-		}
+-		Set<ExcludeRule> excludeRules = dep.getExcludeRules();
+-		if(excludeRules != null) {
+-			for (ExcludeRule e : excludeRules) {
+-				Exclusion mavenEx = new Exclusion();
+-				mavenEx.setGroupId(e.getGroup());
+-				mavenEx.setArtifactId(e.getModule());
+-				mavenDep.addExclusion(mavenEx);
+-			}
+-		}
+-		mavenDeps.add(mavenDep);
+-	}
++    private void appendTextNodeIfPresent(Element parent, String name, String value) {
++        if (PomWriter.hasValue(value)) {
++            this.appendTextNode(parent, name, value);
++        }
++    }
+ 
+-	public void writePom(File target, MavenProject mavenProject) throws IOException {
+-		target.getParentFile().mkdirs();
+-		FileWriter writer = null;
+-		try {
+-			writer = new FileWriter(target);
+-			mavenProject.writeModel(writer);
+-		} finally {
+-			if(writer != null) {
+-				writer.close();
+-			}
+-		}
+-	}
++    private void appendTextNode(Element parent, String name, String value) {
++        Element node = this.doc.createElement(name);
++        node.appendChild(this.doc.createTextNode(value));
++        parent.appendChild(node);
++    }
+ 
++    private void writeFile(File target) {
++        target.getParentFile().mkdirs();
++        try {
++            Transformer transformer = TransformerFactory.newInstance().newTransformer();
++            transformer.setOutputProperty("indent", "yes");
++            transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "2");
++            DOMSource source = new DOMSource(this.doc);
++            StreamResult result = new StreamResult(target);
++            transformer.transform(source, result);
++        }
++        catch (Exception e) {
++            PomWriter.handleXmlException(e);
++        }
++    }
++
++    private static void handleXmlException(Exception e) {
++        throw new RuntimeException("Error generating pom", e);
++    }
+ }
++
+--- /dev/null
++++ b/com/gradle/publish/PropertiesStore.java
+@@ -0,0 +1,83 @@
++package com.gradle.publish;
++
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.util.Enumeration;
++import java.util.Map;
++import java.util.Properties;
++import org.apache.tools.ant.util.LayoutPreservingProperties;
++import org.gradle.api.Project;
++
++public class PropertiesStore {
++    /*
++     * WARNING - Removed try catching itself - possible behaviour change.
++     */
++    static LayoutPreservingProperties fromFile(File file) throws IOException {
++        LayoutPreservingProperties properties = new LayoutPreservingProperties();
++        properties.setRemoveComments(true);
++        if (file.exists()) {
++            FileInputStream in = null;
++            try {
++                in = new FileInputStream(file);
++                properties.load(in);
++            }
++            finally {
++                if (in != null) {
++                    ((InputStream)in).close();
++                }
++            }
++        }
++        return properties;
++    }
++
++    /*
++     * WARNING - Removed try catching itself - possible behaviour change.
++     */
++    static void append(File propertiesFile, Map<String, String> props, String message) throws IOException {
++        FileOutputStream out = null;
++        try {
++            LayoutPreservingProperties properties = PropertiesStore.fromFile(propertiesFile);
++            out = new FileOutputStream(propertiesFile);
++            for (Map.Entry<String, String> entry : props.entrySet()) {
++                properties.setProperty(entry.getKey(), entry.getValue());
++            }
++            properties.store(out, message);
++        }
++        finally {
++            if (null != out) {
++                out.close();
++            }
++        }
++    }
++
++    public static Properties gradleProperties(Project project) {
++        Properties properties = new Properties();
++        if (null != project.getProperties()) {
++            for (Map.Entry<String, ?> entry : project.getProperties().entrySet()) {
++                if (null == entry.getValue()) continue;
++                properties.setProperty(entry.getKey(), entry.getValue().toString());
++            }
++        }
++        return properties;
++    }
++
++    public static Properties all(Project project) {
++        return PropertiesStore.join(PropertiesStore.gradleProperties(project), System.getProperties());
++    }
++
++    public static Properties join(Properties ... props) {
++        Properties result = new Properties();
++        for (Properties properties : props) {
++            Enumeration<?> e = properties.propertyNames();
++            while (e.hasMoreElements()) {
++                String key = (String)e.nextElement();
++                result.setProperty(key, properties.getProperty(key));
++            }
++        }
++        return result;
++    }
++}
++
+--- a/com/gradle/publish/PublishPlugin.java
++++ b/com/gradle/publish/PublishPlugin.java
+@@ -1,12 +1,17 @@
+ package com.gradle.publish;
+ 
++import java.io.File;
+ import org.gradle.api.Action;
+ import org.gradle.api.Plugin;
+ import org.gradle.api.Project;
+-import org.gradle.api.artifacts.*;
++import org.gradle.api.artifacts.Configuration;
++import org.gradle.api.artifacts.PublishArtifact;
++import org.gradle.api.artifacts.PublishArtifactSet;
+ import org.gradle.api.file.SourceDirectorySet;
+ import org.gradle.api.internal.artifacts.publish.ArchivePublishArtifact;
+-import org.gradle.api.plugins.*;
++import org.gradle.api.plugins.GroovyPlugin;
++import org.gradle.api.plugins.JavaPlugin;
++import org.gradle.api.plugins.JavaPluginConvention;
+ import org.gradle.api.tasks.SourceSet;
+ import org.gradle.api.tasks.bundling.Jar;
+ import org.gradle.api.tasks.javadoc.Groovydoc;
+@@ -14,136 +19,108 @@
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+-import java.io.File;
+-
+-import static org.gradle.api.artifacts.Dependency.ARCHIVES_CONFIGURATION;
+-
+-public class PublishPlugin implements Plugin<Project> {
++public class PublishPlugin
++implements Plugin<Project> {
+     public static final String LOGIN_TASK_NAME = "login";
+-    private static final String PUBLISH_TASK_DESCRIPTION = "Publishes this plugin to the " +
+-            "Gradle Plugin portal.";
+-    private static final String LOGIN_TASK_DESCRIPTION = "Update the gradle.properties files " +
+-            "so this machine can publish to the Gradle Plugin portal.";
+-    private static final String PORTAL_BUILD_GROUP_NAME = "Plugin portal tasks";
+-
++    private static final String PUBLISH_TASK_DESCRIPTION = "Publishes this plugin to the Gradle Plugin portal.";
++    private static final String LOGIN_TASK_DESCRIPTION = "Update the gradle.properties files so this machine can publish to the Gradle Plugin portal.";
++    private static final String PORTAL_BUILD_GROUP_NAME = "Plugin Portal";
+     private static String BASE_TASK_NAME = "publishPlugin";
+-    private static String SOURCES_JAR_TASK_NAME = BASE_TASK_NAME+"Jar";
+-    private static final String JAVA_DOCS_TASK_NAME = BASE_TASK_NAME+"JavaDocsJar";
+-    private static final String GROOVY_DOCS_TASK_NAME = BASE_TASK_NAME+"GroovyDocsJar";
++    private static String SOURCES_JAR_TASK_NAME = BASE_TASK_NAME + "Jar";
++    private static final String JAVA_DOCS_TASK_NAME = BASE_TASK_NAME + "JavaDocsJar";
++    private static final String GROOVY_DOCS_TASK_NAME = BASE_TASK_NAME + "GroovyDocsJar";
+     private static final String PUBLISH_TASK_NAME = "publishPlugins";
+     public static final String PLUGIN_BUNDLE_EXTENSION_NAME = "pluginBundle";
+-
+     static final String SOURCES_CLASSIFIER = "sources";
+     static final String JAVADOC_CLASSIFIER = "javadoc";
+     static final String GROOVYDOC_CLASSIFIER = "groovydoc";
+-
+     static final String POM_EXT = "pom";
+-
+     public static final String JAR_TASK_NAME = "jar";
+-
+     private static final Logger LOGGER = LoggerFactory.getLogger(PublishPlugin.class);
+ 
+     @Override
+     public void apply(final Project project) {
+         project.getPlugins().apply(JavaPlugin.class);
+-
+         PluginBundleExtension bundle = new PluginBundleExtension(project);
+         project.getExtensions().add(PLUGIN_BUNDLE_EXTENSION_NAME, bundle);
+-
+         final PublishTask publishTask = project.getTasks().create(PUBLISH_TASK_NAME, PublishTask.class);
+         publishTask.setDescription(PUBLISH_TASK_DESCRIPTION);
+         publishTask.setGroup(PORTAL_BUILD_GROUP_NAME);
+         publishTask.setBundleConfig(bundle);
+-
+         File pomFile = new File(new File(project.getBuildDir(), "publish-generated-resources"), "pom.xml");
+         publishTask.setPomFile(pomFile);
+-
+-        LOGGER.debug("Setup: " + PUBLISH_TASK_NAME + " of " + getClass().getName());
+-
++        LOGGER.debug("Setup: publishPlugins of " + this.getClass().getName());
+         LoginTask loginTask = project.getTasks().create(LOGIN_TASK_NAME, LoginTask.class);
+         loginTask.setDescription(LOGIN_TASK_DESCRIPTION);
+         loginTask.setGroup(PORTAL_BUILD_GROUP_NAME);
+-        LOGGER.debug("Created task: " + LOGIN_TASK_NAME + " of " + getClass().getName());
++        LOGGER.debug("Created task: login of " + this.getClass().getName());
++        project.afterEvaluate((Action<? super Project>)new Action<Project>(){
+ 
+-        // archive paths aren't set properly until after the project has been evaluated, as e.g.
+-        // tasks haven't been set up and stuff like group, version isn't set yet
+-        project.afterEvaluate(new Action<Project>() {
++            @Override
+             public void execute(Project finalProject) {
+-                Configuration archives = project.getConfigurations().getByName(ARCHIVES_CONFIGURATION);
+-                configureDefaultArtifacts(project, archives);
+-                setupPublishTaskDependencies(publishTask, archives);
++                Configuration archives = project.getConfigurations().getByName("archives");
++                PublishPlugin.this.configureDefaultArtifacts(project, archives);
++                PublishPlugin.this.setupPublishTaskDependencies(publishTask, archives);
+             }
+         });
+     }
+ 
+     private void configureDefaultArtifacts(Project project, Configuration archivesConfiguration) {
+-        Jar jarTask = (Jar) project.getTasks().getByPath(JAR_TASK_NAME);
+-        if(isDefaultArchiveConfiguration(archivesConfiguration, jarTask)) {
+-            // / set up some defaults
+-            if (!hasOnlyJarTask(archivesConfiguration, jarTask)) {
+-                addArchiveTaskArtifact(archivesConfiguration, jarTask);
++        Jar jarTask = (Jar)project.getTasks().getByPath(JAR_TASK_NAME);
++        if (this.isDefaultArchiveConfiguration(archivesConfiguration, jarTask)) {
++            if (!this.hasOnlyJarTask(archivesConfiguration, jarTask)) {
++                this.addArchiveTaskArtifact(archivesConfiguration, jarTask);
+             }
+-            addArchiveTaskArtifact(archivesConfiguration, createAndSetupJarSourcesTask(project));
+-            addArchiveTaskArtifact(archivesConfiguration, createAndSetupJavaDocsTask(project));
+-            addArchiveTaskArtifact(archivesConfiguration, createAndSetupGroovyDocsTask(project));
++            this.addArchiveTaskArtifact(archivesConfiguration, this.createAndSetupJarSourcesTask(project));
++            this.addArchiveTaskArtifact(archivesConfiguration, this.createAndSetupJavaDocsTask(project));
++            this.addArchiveTaskArtifact(archivesConfiguration, this.createAndSetupGroovyDocsTask(project));
+         }
+     }
+ 
+     private void addArchiveTaskArtifact(Configuration archivesConfiguration, Jar task) {
+-        if(task != null) {
++        if (task != null) {
+             archivesConfiguration.getArtifacts().add(new ArchivePublishArtifact(task));
+         }
+     }
+ 
+-    private boolean isDefaultArchiveConfiguration(Configuration archivesConfiguration, Jar jarTask ) {
+-        // this should always be here as we've applied the java plugin
+-        return archivesConfiguration.getArtifacts().isEmpty() || hasOnlyJarTask(archivesConfiguration, jarTask);
++    private boolean isDefaultArchiveConfiguration(Configuration archivesConfiguration, Jar jarTask) {
++        return archivesConfiguration.getArtifacts().isEmpty() || this.hasOnlyJarTask(archivesConfiguration, jarTask);
+     }
+ 
+     private boolean hasOnlyJarTask(Configuration archivesConfiguration, Jar jarTask) {
+         PublishArtifactSet arts = archivesConfiguration.getAllArtifacts();
+-        return arts.size() == 1 && arts.iterator().next().getFile().equals(jarTask.getArchivePath());
++        return arts.size() == 1 && ((PublishArtifact)arts.iterator().next()).getFile().equals(jarTask.getArchivePath());
+     }
+ 
+     private void setupPublishTaskDependencies(PublishTask publishTask, Configuration archivesConfiguration) {
+-        for(PublishArtifact artifact : archivesConfiguration.getAllArtifacts()) {
++        for (PublishArtifact artifact : archivesConfiguration.getAllArtifacts()) {
+             publishTask.dependsOn(artifact);
+         }
+     }
+ 
+     private Jar createAndSetupGroovyDocsTask(Project project) {
+         if (!project.getPlugins().withType(GroovyPlugin.class).isEmpty()) {
+-            Jar docsJarTask = createBasicDocJarTask(project, GROOVY_DOCS_TASK_NAME, GROOVYDOC_CLASSIFIER, "Assembles a jar archive containing the documentation for Groovy code.");
+-
+-            Groovydoc groovydoc = (Groovydoc) project.getTasks().findByName(GroovyPlugin.GROOVYDOC_TASK_NAME);
+-
++            Jar docsJarTask = this.createBasicDocJarTask(project, GROOVY_DOCS_TASK_NAME, GROOVYDOC_CLASSIFIER, "Assembles a jar archive containing the documentation for Groovy code.");
++            Groovydoc groovydoc = (Groovydoc)project.getTasks().findByName(GROOVYDOC_CLASSIFIER);
+             docsJarTask.dependsOn(groovydoc);
+             docsJarTask.from(groovydoc.getDestinationDir());
+-
+             return docsJarTask;
+-        } else {
+-            return null;
+         }
++        return null;
+     }
+ 
+     private Jar createAndSetupJavaDocsTask(Project project) {
+-        //TODO: find a way to do something like this without using CopySpecInternal so we
+-        // can do something like this for java and groovy in the same task (see prev. commit):
+-        //docsCopyJavaChild.into("javadoc").from(project.getTasks().findByName(JavaPlugin.JAVADOC_TASK_NAME));
+-        Jar docsJarTask = createBasicDocJarTask(project, JAVA_DOCS_TASK_NAME, JAVADOC_CLASSIFIER, "Assembles a jar archive containing the documentation for the main Java source code.");
+-
+-        Javadoc javadoc = (Javadoc) project.getTasks().findByName(JavaPlugin.JAVADOC_TASK_NAME);
+-
++        Jar docsJarTask = this.createBasicDocJarTask(project, JAVA_DOCS_TASK_NAME, JAVADOC_CLASSIFIER, "Assembles a jar archive containing the documentation for the main Java source code.");
++        Javadoc javadoc = (Javadoc)project.getTasks().findByName(JAVADOC_CLASSIFIER);
+         docsJarTask.dependsOn(javadoc);
+         docsJarTask.from(javadoc.getDestinationDir());
+-
+         return docsJarTask;
+     }
+ 
+     private Jar createBasicDocJarTask(Project project, String name, String classifier, String description) {
+         Jar docsJarTask = project.getTasks().create(name, Jar.class);
+         docsJarTask.setDescription(description);
+-        docsJarTask.setGroup(BasePlugin.BUILD_GROUP);
++        docsJarTask.setGroup("build");
+         docsJarTask.setClassifier(classifier);
+         return docsJarTask;
+     }
+@@ -151,13 +128,13 @@
+     private Jar createAndSetupJarSourcesTask(Project project) {
+         Jar sourcesJarTask = project.getTasks().create(SOURCES_JAR_TASK_NAME, Jar.class);
+         sourcesJarTask.setDescription("Assembles a jar archive containing the main source code.");
+-        sourcesJarTask.setGroup(BasePlugin.BUILD_GROUP);
++        sourcesJarTask.setGroup("build");
+         sourcesJarTask.setClassifier(SOURCES_CLASSIFIER);
+         JavaPluginConvention javaPluginConvention = project.getConvention().findPlugin(JavaPluginConvention.class);
+-        SourceSet mainSourceSet = javaPluginConvention.getSourceSets().getByName(SourceSet.MAIN_SOURCE_SET_NAME);
++        SourceSet mainSourceSet = (SourceSet)javaPluginConvention.getSourceSets().getByName("main");
+         SourceDirectorySet allMainSources = mainSourceSet.getAllSource();
+         sourcesJarTask.from(allMainSources);
+         return sourcesJarTask;
+     }
++}
+ 
+-}
+--- a/com/gradle/publish/PublishTask.java
++++ b/com/gradle/publish/PublishTask.java
+@@ -1,88 +1,72 @@
+ package com.gradle.publish;
+ 
+-import com.google.common.collect.ImmutableList;
+-import com.google.common.collect.ImmutableSet;
+-import com.google.common.collect.Lists;
+ import com.gradle.protocols.ServerResponseBase;
+ import com.gradle.publish.protocols.v1.models.ClientPostRequest;
+-import com.gradle.publish.protocols.v1.models.publish.*;
++import com.gradle.publish.protocols.v1.models.publish.ArtifactType;
++import com.gradle.publish.protocols.v1.models.publish.BuildMetadata;
++import com.gradle.publish.protocols.v1.models.publish.PublishActivateRequest;
+ import com.gradle.publish.protocols.v1.models.publish.PublishArtifact;
+-import oauth.signpost.commonshttp.CommonsHttpOAuthConsumer;
+-import oauth.signpost.exception.OAuthCommunicationException;
+-import oauth.signpost.exception.OAuthExpectationFailedException;
+-import oauth.signpost.exception.OAuthMessageSignerException;
+-import org.apache.commons.io.IOUtils;
+-import org.apache.http.HttpResponse;
+-import org.apache.http.client.HttpClient;
+-import org.apache.http.client.methods.HttpPost;
+-import org.apache.http.client.params.ClientPNames;
+-import org.apache.http.entity.StringEntity;
+-import org.gradle.api.*;
+-import org.gradle.api.artifacts.*;
++import com.gradle.publish.protocols.v1.models.publish.PublishMavenCoordinates;
++import com.gradle.publish.protocols.v1.models.publish.PublishNewVersionRequest;
++import com.gradle.publish.protocols.v1.models.publish.PublishNewVersionResponse;
++import com.gradle.publish.upload.Uploader;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.IOException;
++import java.net.URI;
++import java.util.ArrayList;
++import java.util.Collection;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.Properties;
++import java.util.regex.Pattern;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipFile;
++import org.apache.maven.model.Dependency;
++import org.gradle.api.DefaultTask;
++import org.gradle.api.artifacts.Configuration;
+ import org.gradle.api.logging.Logger;
+ import org.gradle.api.logging.Logging;
+ import org.gradle.api.tasks.TaskAction;
+-import org.apache.maven.project.MavenProject;
+-
+-import java.io.*;
+-import java.net.HttpURLConnection;
+-import java.net.URL;
+-import java.util.*;
+-import java.util.regex.Pattern;
+-import java.util.zip.ZipEntry;
+-import java.util.zip.ZipFile;
+-
+-import static com.google.common.collect.Lists.newArrayList;
+-import static com.google.common.collect.Maps.newLinkedHashMap;
+-import static com.google.common.collect.Sets.newHashSet;
+-import static com.gradle.publish.Util.isBlank;
+-import static java.lang.String.format;
+-
+-public class PublishTask extends DefaultTask {
+-
++
++public class PublishTask
++extends DefaultTask {
+     public static final String GRADLE_PUBLISH_SECRET = "gradle.publish.secret";
+     public static final String GRADLE_PUBLISH_KEY = "gradle.publish.key";
+-    private static final String UTF_8 = "UTF-8";
+     private static final String SKIP_NAMESPACE_CHECK_PROPERTY = "gradle.publish.skip.namespace.check";
+-
+     private static final Logger LOGGER = Logging.getLogger(PublishTask.class);
+-    private Config ghConfig = new Config(getProject());
+-    private HttpClient client = ghConfig.getHttpClient();
+-
++    private Config ghConfig = new Config(this.getProject());
+     private File pomFile;
+     private PluginBundleExtension bundleConfig;
+     private PluginPublishValidator validator = null;
++    private static final Pattern MAVEN_ID_REGEX = Pattern.compile("[A-Za-z0-9_\\-.]+");
+ 
+     @TaskAction
+     void publish() throws Exception {
+-        // validate config and build request
+-        validator = new PluginPublishValidator(
+-            getProject().getVersion().toString(),
+-            System.getProperty(SKIP_NAMESPACE_CHECK_PROPERTY, "false").equals("true"),
+-            ghConfig.versionOverride());
+-        validator.validateBundle(bundleConfig);
+-
+-        List<PublishNewVersionRequest> requests = buildPublishRequests();
+-        PublishMavenCoordinates mavenCoords = getMavenCoordinates();
+-        validatePluginDescriptors(requests);
+-
+-        // should be all good by this point
+-        generatePom(mavenCoords);
+-        Map<PublishArtifact, File> artifacts = collectArtifacts();
+-        publishToPortal(requests, mavenCoords, artifacts);
+-    }
+-
+-    private void validatePluginDescriptors(List<PublishNewVersionRequest> requests) throws IOException{
+-        File artifactFile = findMainArtifact();
++        this.validator = new PluginPublishValidator(this.getProject().getVersion().toString(), System.getProperty(SKIP_NAMESPACE_CHECK_PROPERTY, "false").equals("true"), this.ghConfig.versionOverride());
++        this.validator.validateBundle(this.bundleConfig);
++        List<PublishNewVersionRequest> requests = this.buildPublishRequests();
++        PublishMavenCoordinates mavenCoords = this.getMavenCoordinates();
++        this.validatePluginDescriptors(requests);
++        this.generatePom(mavenCoords);
++        Map<PublishArtifact, File> artifacts = this.collectArtifacts();
++        this.publishToPortal(requests, mavenCoords, artifacts);
++    }
++
++    private void validatePluginDescriptors(List<PublishNewVersionRequest> requests) throws IOException {
++        File artifactFile = this.findMainArtifact();
+         ZipFile zip = null;
+         try {
+             zip = new ZipFile(artifactFile);
+-            for(PublishNewVersionRequest request : requests) {
+-                validatePluginDescriptor(zip, request.getPluginId());
+-            }
+-        } catch(IOException e) {
++            for (PublishNewVersionRequest request : requests) {
++                this.validatePluginDescriptor(zip, request.getPluginId());
++            }
++        }
++        catch (IOException e) {
+             throw new RuntimeException("Unable to validate plugin jar " + artifactFile.getPath(), e);
+-        } finally {
++        }
++        finally {
+             if (zip != null) {
+                 zip.close();
+             }
+@@ -90,295 +74,182 @@
+     }
+ 
+     private void validatePluginDescriptor(ZipFile zip, String pluginId) throws IOException {
+-        String resPath = format("META-INF/gradle-plugins/%s.properties", pluginId);
++        String resPath = String.format("META-INF/gradle-plugins/%s.properties", pluginId);
+         ZipEntry descriptorEntry = zip.getEntry(resPath);
+         if (descriptorEntry == null) {
+-            throw new IllegalArgumentException(
+-                format("No plugin descriptor for plugin ID '%s'.\nCreate a " +
+-                        "'META-INF/gradle-plugins/%s.properties' file with a " +
+-                        "'implementation-class' property pointing to the plugin class " +
+-                                "implementation.",
+-                        pluginId,
+-                        pluginId));
++            throw new IllegalArgumentException(String.format("No plugin descriptor for plugin ID '%s'.\nCreate a 'META-INF/gradle-plugins/%s.properties' file with a 'implementation-class' property pointing to the plugin class implementation.", pluginId, pluginId));
+         }
+         Properties descriptor = new Properties();
+         descriptor.load(zip.getInputStream(descriptorEntry));
+         String pluginClassName = descriptor.getProperty("implementation-class");
+-        if (isBlank(pluginClassName)) {
+-            throw new IllegalArgumentException(
+-                format("Plugin descriptor for plugin ID '%s' does not specify a plugin\n"
+-                    + "class with the implementation-class property", pluginId));
+-        }
+-
++        if (Util.isBlank(pluginClassName)) {
++            throw new IllegalArgumentException(String.format("Plugin descriptor for plugin ID '%s' does not specify a plugin\nclass with the implementation-class property", pluginId));
++        }
+         String pluginClassResourcePath = pluginClassName.replace('.', '/').concat(".class");
+         if (zip.getEntry(pluginClassResourcePath) == null) {
+-            throw new IllegalArgumentException(
+-                format("Plugin descriptor for plugin ID '%s' specifies a plugin\n"
+-                    + "class '%s' that is not present in the jar file", pluginId, pluginClassName));
++            throw new IllegalArgumentException(String.format("Plugin descriptor for plugin ID '%s' specifies a plugin\nclass '%s' that is not present in the jar file", pluginId, pluginClassName));
+         }
+     }
+ 
+     private File findMainArtifact() {
+-        Configuration archivesConfiguration = getProject().getConfigurations().getByName(Dependency.ARCHIVES_CONFIGURATION);
+-        for(org.gradle.api.artifacts.PublishArtifact artifact : archivesConfiguration.getAllArtifacts()) {
+-            if (isBlank(artifact.getClassifier()) && "jar".equals(artifact.getExtension())) {
+-                // this is probably it
+-                return artifact.getFile();
+-            }
+-        }
+-        throw new IllegalArgumentException(
+-            "Cannot determine main artifact to upload - could not find jar artifact with empty classifier");
+-    }
+-
++        Configuration archivesConfiguration = this.getProject().getConfigurations().getByName("archives");
++        for (org.gradle.api.artifacts.PublishArtifact artifact : archivesConfiguration.getAllArtifacts()) {
++            if (!Util.isBlank(artifact.getClassifier()) || !"jar".equals(artifact.getExtension())) continue;
++            return artifact.getFile();
++        }
++        throw new IllegalArgumentException("Cannot determine main artifact to upload - could not find jar artifact with empty classifier");
++    }
+ 
+     private void generatePom(PublishMavenCoordinates coords) throws IOException {
+-		PomWriter pomWriter = new PomWriter(getProject().getConfigurations());
+-		MavenProject mavenProject = pomWriter.makeMavenProject(coords);
+-
+-        // allow tweaking the dependencies etc
+-        if (bundleConfig.getWithDependenciesBlock() != null) {
+-			bundleConfig.getWithDependenciesBlock().call(mavenProject.getDependencies());
+-        }
+-        pomWriter.writePom(pomFile, mavenProject);
+-    }
+-
+-    void addAndHashArtifact(Map<PublishArtifact, File> artifacts,
+-                                org.gradle.api.artifacts.PublishArtifact configuredArtifact) throws IOException {
+-        addAndHashArtifact(artifacts, configuredArtifact.getFile(),
+-            configuredArtifact.getExtension(),
+-            configuredArtifact.getClassifier());
+-    }
+-
+-    void addAndHashArtifact(Map<PublishArtifact, File> artifacts, File file, String ext,
+-                            String classifier) throws IOException {
++        List<Dependency> deps = new DependenciesBuilder().buildMavenDependencies(this.getProject().getConfigurations());
++        if (this.bundleConfig.getWithDependenciesBlock() != null) {
++            this.bundleConfig.getWithDependenciesBlock().call((Object)deps);
++        }
++        new PomWriter().writePom(this.pomFile, coords, deps);
++    }
++
++    void addAndHashArtifact(Map<PublishArtifact, File> artifacts, org.gradle.api.artifacts.PublishArtifact configuredArtifact) throws IOException {
++        this.addAndHashArtifact(artifacts, configuredArtifact.getFile(), configuredArtifact.getExtension(), configuredArtifact.getClassifier());
++    }
++
++    /*
++     * WARNING - Removed try catching itself - possible behaviour change.
++     */
++    void addAndHashArtifact(Map<PublishArtifact, File> artifacts, File file, String ext, String classifier) throws IOException {
+         if (file != null) {
+             FileInputStream fis = new FileInputStream(file);
+             try {
+                 String hash = Hasher.hash(fis);
+                 ArtifactType type = ArtifactType.find(ext, classifier);
+                 if (type == null) {
+-                    LOGGER.warn("Ignoring unknown artifact type with extension \"{}\" and classifier \"{}\"\n"
+-                                + "You can only upload normal jars, sources jars, javadoc jars and groovydoc jars\n"
+-                                + "to the plugin portal at this time.",
+-                            ext, classifier);
++                    LOGGER.warn("Ignoring unknown artifact type with extension \"{}\" and classifier \"{}\"\nYou can only upload normal jars, sources jars, javadoc jars and groovydoc jars\nto the plugin portal at this time.", (Object)ext, (Object)classifier);
+                 } else {
+                     artifacts.put(new PublishArtifact(type.name(), hash), file);
+                 }
+-            } finally {
++            }
++            finally {
+                 fis.close();
+             }
+         }
+     }
+ 
+-    private void publishToPortal(List<PublishNewVersionRequest> requests,
+-                                 PublishMavenCoordinates mavenCoords,
+-                                 Map<PublishArtifact, File> artifacts) throws Exception {
+-
+-        List<PublishNewVersionResponse> apiResponses = newArrayList();
+-
+-        // do all handshakes first to make sure all are in order
+-        for (PublishNewVersionRequest request: requests) {
+-			LOGGER.lifecycle("Publishing plugin {} version {}", request.getPluginId(),
+-                request.getPluginVersion());
+-
+-            // attach maven coords and artifacts
++    private void publishToPortal(List<PublishNewVersionRequest> requests, PublishMavenCoordinates mavenCoords, Map<PublishArtifact, File> artifacts) throws Exception {
++        ArrayList<PublishNewVersionResponse> apiResponses = new ArrayList<PublishNewVersionResponse>();
++        for (PublishNewVersionRequest request : requests) {
++            LOGGER.lifecycle("Publishing plugin {} version {}", request.getPluginId(), request.getPluginVersion());
+             request.setMavenCoordinates(mavenCoords);
+-            request.setArtifacts(newArrayList(artifacts.keySet()));
+-
+-            PublishNewVersionResponse apiResponse = doSignedPost(request);
+-            handleApiResponse(request.getPluginId(), apiResponse);
++            request.setArtifacts(new ArrayList<PublishArtifact>(artifacts.keySet()));
++            PublishNewVersionResponse apiResponse = this.doSignedPost(request);
++            this.handleApiResponse(request.getPluginId(), apiResponse);
+             apiResponses.add(apiResponse);
+         }
+-
+-        // publish the artifacts, but only once
+         LOGGER.debug("Uploading artifacts");
+-        publishArtifacts(apiResponses.get(0), artifacts);
+-
+-        // now activate plugins
+-        for (PublishNewVersionResponse apiResponse: apiResponses) {
+-            activate(apiResponse.getNextRequest());
++        this.publishArtifacts((PublishNewVersionResponse)apiResponses.get(0), artifacts);
++        for (PublishNewVersionResponse apiResponse : apiResponses) {
++            this.activate(apiResponse.getNextRequest());
+         }
+     }
+ 
+     private Map<PublishArtifact, File> collectArtifacts() throws IOException {
+-        Map<PublishArtifact, File> artifacts = newLinkedHashMap();
+-        Configuration archivesConfiguration = getProject().getConfigurations().getByName(Dependency.ARCHIVES_CONFIGURATION);
+-        for(org.gradle.api.artifacts.PublishArtifact artifact : archivesConfiguration.getAllArtifacts()) {
+-            addAndHashArtifact(artifacts, artifact);
+-        }
+-        addAndHashArtifact(artifacts, getPomFile(), PublishPlugin.POM_EXT, null);
++        LinkedHashMap<PublishArtifact, File> artifacts = new LinkedHashMap<PublishArtifact, File>();
++        Configuration archivesConfiguration = this.getProject().getConfigurations().getByName("archives");
++        for (org.gradle.api.artifacts.PublishArtifact artifact : archivesConfiguration.getAllArtifacts()) {
++            this.addAndHashArtifact(artifacts, artifact);
++        }
++        this.addAndHashArtifact(artifacts, this.getPomFile(), "pom", null);
+         return artifacts;
+     }
+ 
+-    private void publishArtifacts(PublishNewVersionResponse apiResponse,
+-                                  Map<PublishArtifact, File> artifactHashes) throws IOException {
++    private void publishArtifacts(PublishNewVersionResponse apiResponse, Map<PublishArtifact, File> artifactHashes) throws IOException {
+         Map<String, String> publishedHashAndUrls = apiResponse.getPublishTo();
+-        for(Map.Entry<PublishArtifact, File> art : artifactHashes.entrySet()) {
+-            String url = publishedHashAndUrls.get(art.getKey().getHash());
+-            File file = art.getValue();
+-            putFile(url, file);
++        for (Map.Entry<PublishArtifact, File> art : artifactHashes.entrySet()) {
++            String uploadUrl = publishedHashAndUrls.get(art.getKey().getHash());
++            File artifactFile = art.getValue();
++            this.uploadArtifactIfNecessary(artifactFile, uploadUrl);
+         }
+     }
+ 
+     private void handleApiResponse(String pluginId, PublishNewVersionResponse apiResponse) {
+-        assertValidResponse("Request to publish new plugin '" + pluginId + "' failed!", apiResponse);
+-        if (apiResponse.hasFailed()) {
+-            throw new RuntimeException("Cannot publish plugin '" + pluginId + "'\n"
+-                + "Server responded with: " + apiResponse.getErrorMessage());
+-        }
+-        if (apiResponse.hasWarning()) {
++        ResponseUtil.assertValidResponse("Request to publish new plugin '" + pluginId + "' failed!", apiResponse);
++        if (apiResponse.hasFailed().booleanValue()) {
++            throw new RuntimeException("Cannot publish plugin '" + pluginId + "'\n" + "Server responded with: " + apiResponse.getErrorMessage());
++        }
++        if (apiResponse.hasWarning().booleanValue()) {
+             LOGGER.warn(apiResponse.getWarningMessage());
+         }
+     }
+ 
+-    // taken directly from http://svn.apache.org/repos/asf/maven/maven-2/branches/maven-2.2.x/maven-project/src/main/java/org/apache/maven/project/validation/DefaultModelValidator.java
+-    // thanks StackOverflow! http://stackoverflow.com/a/2112506
+-    private static final Pattern MAVEN_ID_REGEX = Pattern.compile("[A-Za-z0-9_\\-.]+");
+-
+     private PublishMavenCoordinates getMavenCoordinates() {
+-        MavenCoordinates coordinates = bundleConfig.getMavenCoordinates();
+-
+-		String groupId = GroupId.createGroupId(getProject(), bundleConfig);
+-
++        MavenCoordinates coordinates = this.bundleConfig.getMavenCoordinates();
++        String groupId = GroupId.createGroupId(this.getProject(), this.bundleConfig);
+         String specifiedArtifactId = coordinates != null ? coordinates.getArtifactId() : null;
+-        String artifactId = !isBlank(specifiedArtifactId)
+-            ? specifiedArtifactId
+-            : getProject().getName();
+-
+-        String version = coordinates != null && !isBlank(coordinates.getVersion())
+-            ? coordinates.getVersion()
+-            : getProject().getVersion().toString();
+-        validator.validateMavenCoordinates(groupId, artifactId, version, coordinates);
++        String artifactId = !Util.isBlank(specifiedArtifactId) ? specifiedArtifactId : this.getProject().getName();
++        String version = coordinates != null && !Util.isBlank(coordinates.getVersion()) ? coordinates.getVersion() : this.getProject().getVersion().toString();
++        this.validator.validateMavenCoordinates(groupId, artifactId, version, coordinates);
+         return new PublishMavenCoordinates(groupId, artifactId, version);
+     }
+ 
+     private List<PublishNewVersionRequest> buildPublishRequests() {
+-        List<PublishNewVersionRequest> reqs = newArrayList();
+-        for (PluginConfig pluginConfig: bundleConfig.getPlugins()) {
+-            reqs.add(buildPublishRequest(pluginConfig));
++        ArrayList<PublishNewVersionRequest> reqs = new ArrayList<PublishNewVersionRequest>();
++        for (PluginConfig pluginConfig : this.bundleConfig.getPlugins()) {
++            reqs.add(this.buildPublishRequest(pluginConfig));
+         }
+         return reqs;
+     }
+ 
+     private List<String> getTags(PluginConfig plugin) {
+         Collection<String> configTags = plugin.getTags();
+-		if(configTags.isEmpty()) {
+-			configTags = bundleConfig.getTags();
+-		}
+-        List<String> tags = Lists.newArrayList();
+-        for(String tag : configTags) {
+-            tag = tag.toLowerCase();
+-            if (!PluginPublishValidator.ILLEGAL_TAGS.contains(tag) && !tags.contains(tag)) {
+-                tags.add(tag);
+-            }
++        if (configTags.isEmpty()) {
++            configTags = this.bundleConfig.getTags();
++        }
++        ArrayList<String> tags = new ArrayList<String>();
++        for (String tag : configTags) {
++            if (PluginPublishValidator.ILLEGAL_TAGS.contains(tag = tag.toLowerCase()) || tags.contains(tag)) continue;
++            tags.add(tag);
+         }
+         return tags;
+     }
+ 
+     private PublishNewVersionRequest buildPublishRequest(PluginConfig plugin) {
+         PublishNewVersionRequest request = new PublishNewVersionRequest();
+-        BuildMetadata buildMetadata = new BuildMetadata(getProject().getGradle().getGradleVersion());
++        BuildMetadata buildMetadata = new BuildMetadata(this.getProject().getGradle().getGradleVersion());
+         request.setBuildMetadata(buildMetadata);
+-
+         request.setPluginId(plugin.getId());
+-
+-        String pluginVersion = plugin.getVersion() != null
+-            ? plugin.getVersion()
+-            : getProject().getVersion().toString();
++        String pluginVersion = plugin.getVersion() != null ? plugin.getVersion() : this.getProject().getVersion().toString();
+         request.setPluginVersion(pluginVersion);
+         request.setDisplayName(plugin.getDisplayName());
+-
+         String desc = plugin.getDescription();
+-        desc = desc != null ? desc : bundleConfig.getDescription();
++        desc = desc != null ? desc : this.bundleConfig.getDescription();
+         request.setDescription(desc);
+-		request.setTags(getTags(plugin));
+-		request.setWebSite(bundleConfig.getWebsite());
+-        request.setVcsUrl(bundleConfig.getVcsUrl());
+-
++        request.setTags(this.getTags(plugin));
++        request.setWebSite(this.bundleConfig.getWebsite());
++        request.setVcsUrl(this.bundleConfig.getVcsUrl());
+         return request;
+     }
+ 
+-    private <T extends ServerResponseBase> T doSignedPost(ClientPostRequest<T> postRequest)
+-            throws Exception {
+-        HttpPost handshakePost = sign(postRequest);
+-        handshakePost.setEntity(new StringEntity(postRequest.getPostJsonString(), UTF_8));
+-        handshakePost.setHeader("Content-Type", postRequest.getContentType());
+-        HttpResponse httpResponse = client.execute(handshakePost);
+-        int statusCode = httpResponse.getStatusLine().getStatusCode();
+-        String responseJson = IOUtils.toString(httpResponse.getEntity().getContent(), UTF_8);
+-        LOGGER.debug("Signed post response with code: " + statusCode + " was: " + responseJson);
+-        T apiResponse = Util.convertResponse(postRequest, handshakePost, responseJson, statusCode);
+-        if (statusCode == 401) {
+-            throw new  RuntimeException("Unauthorized!" +
+-                    "\n  Login from command line using:" +
+-                    "\n    gradle login" +
+-                    "\n  or login and download user API keys on:" +
+-                    "\n    " + ghConfig.getPortalUrl() + "/user/login");
+-        } else if (statusCode >= 400 || statusCode < 200) {
+-            assertValidResponse("Failed to post to server.", apiResponse);
+-        }
+-
+-        return apiResponse;
+-    }
+-
+-    private <T extends ServerResponseBase> void assertValidResponse(String actionMsg, T apiResponse) {
+-        String errorMessage = "";
+-        if (apiResponse == null) {
+-            errorMessage += "Did not get a response from server";
+-            throw new RuntimeException(actionMsg + "\n" +
+-                    errorMessage);
+-
+-        } else if (apiResponse.hasFailed() &&
+-                apiResponse.getErrorMessage() != null) {
+-            errorMessage += "Server responded with:\n"+apiResponse.getErrorMessage();
+-            throw new RuntimeException(actionMsg + "\n" +
+-                    errorMessage);
+-        } else if (apiResponse.hasFailed()) {
+-            errorMessage += "Server did not specify reason";
+-            throw new RuntimeException(actionMsg + "\n" +
+-                    errorMessage);
+-        }
++    private <T extends ServerResponseBase> T doSignedPost(ClientPostRequest<T> postRequest) throws Exception {
++        return this.buildOAuthClient().send(postRequest);
++    }
++
++    private void activate(PublishActivateRequest activePlugin) throws Exception {
++        LOGGER.lifecycle("Activating plugin {} version {}", activePlugin.getPluginId(), activePlugin.getVersion());
++        this.doSignedPost(activePlugin);
+     }
+ 
+     private File getPomFile() {
+-        return pomFile;
+-    }
+-
+-    private void activate(PublishActivateRequest activePlugin) throws Exception {
+-        LOGGER.lifecycle("Activating plugin {} version {}", activePlugin.getPluginId(),
+-            activePlugin.getVersion());
+-        doSignedPost(activePlugin);
+-    }
+-
+-    //TODO: exception handling! try/finally/ ...
+-    private void putFile(String inputUrl, File file) throws IOException {
+-        if (inputUrl != null) {
+-            String publishUrl = inputUrl;
+-            if (inputUrl.contains("-") || inputUrl.contains(".")) {
+-                //https cert fails for '-' and '.' and currently the repo test bucket uses this
+-                publishUrl = inputUrl.replace("https://", "http://");
+-            }
+-            LOGGER.lifecycle("Publishing artifact {}",
+-				getProject().getProjectDir().toURI().relativize(file.toURI()));
+-            LOGGER.debug("Publishing to: {}", publishUrl);
+-            FileInputStream fis = new FileInputStream(file);
+-            HttpURLConnection connectionPut = (HttpURLConnection) (new URL(publishUrl)).openConnection();
+-            connectionPut.setRequestMethod("PUT");
+-            connectionPut.setRequestProperty("x-amz-acl", "public-read");
+-            connectionPut.setDoOutput(true);
+-            connectionPut.setDoInput(true);
+-            connectionPut.connect();
+-
+-            OutputStream ffos = connectionPut.getOutputStream();
+-            IOUtils.copy(fis, ffos);
+-            ffos.flush();
+-            LOGGER.debug(connectionPut.getResponseCode() + ":" + connectionPut.getResponseMessage());
+-            connectionPut.disconnect();
++        return this.pomFile;
++    }
++
++    private void uploadArtifactIfNecessary(File artifactFile, String uploadUrl) throws IOException {
++        URI filePath = this.getProject().getProjectDir().toURI().relativize(artifactFile.toURI());
++        if (uploadUrl != null) {
++            LOGGER.lifecycle("Publishing artifact {}", filePath);
++            LOGGER.info("Publishing {} to {}", (Object)filePath, (Object)uploadUrl);
++            Uploader.putFile(artifactFile, uploadUrl);
+         } else {
+-            LOGGER.debug("Skipping existing artifact of file: " + file.getAbsolutePath());
+-        }
+-    }
+-
++            LOGGER.info("Skipping upload of artifact {} as it has been previously uploaded", (Object)filePath);
++        }
++    }
+ 
+     public void setPomFile(File pomFile) {
+         this.pomFile = pomFile;
+@@ -388,32 +259,14 @@
+         this.bundleConfig = bundleConfig;
+     }
+ 
+-    private <T> HttpPost sign(ClientPostRequest<T> postRequest)
+-            throws OAuthCommunicationException, OAuthExpectationFailedException,
+-            OAuthMessageSignerException, IOException {
+-        Properties props = LoginTask.loadProperties(
+-                LoginTask.getDefaultPropertiesFile(getProject()));
+-        return sign(postRequest, props.getProperty(GRADLE_PUBLISH_KEY),
+-                props.getProperty(GRADLE_PUBLISH_SECRET));
+-    }
+-
+-    private <T> HttpPost sign(ClientPostRequest<T> postRequest, String key, String secret)
+-            throws OAuthCommunicationException, OAuthExpectationFailedException,
+-            OAuthMessageSignerException {
++    private OAuthHttpClient buildOAuthClient() throws IOException {
++        Properties props = PropertiesStore.all(this.getProject());
++        String key = props.getProperty(GRADLE_PUBLISH_KEY);
++        String secret = props.getProperty(GRADLE_PUBLISH_SECRET);
+         if (key == null || key.trim().isEmpty() || secret == null || secret.trim().isEmpty()) {
+-            throw new IllegalArgumentException("Missing publishing keys. Please set "+
+-                    GRADLE_PUBLISH_KEY +" and " + GRADLE_PUBLISH_SECRET +
+-                    " system properties or login using the " + PublishPlugin.LOGIN_TASK_NAME +
+-                    " task.");
+-        }
+-
+-        // we don't care about having a secret consumer key (and ignore it at the server),
+-        // just use access key
+-        String version = "gradle";
+-        CommonsHttpOAuthConsumer consumer = new CommonsHttpOAuthConsumer(version, version);
+-        consumer.setTokenWithSecret(key, secret);
+-        HttpPost request = new HttpPost(ghConfig.getPortalUrl() + postRequest.requestProtocolURL());
+-        consumer.sign(request);
+-        return request;
++            throw new IllegalArgumentException("Missing publishing keys. Please set gradle.publish.key and gradle.publish.secret system properties or login using the login task.");
++        }
++        return new OAuthHttpClient(this.ghConfig.getPortalUrl(), key, secret);
+     }
+ }
++
+--- /dev/null
++++ b/com/gradle/publish/ResponseUtil.java
+@@ -0,0 +1,25 @@
++package com.gradle.publish;
++
++import com.gradle.protocols.ServerResponseBase;
++
++public class ResponseUtil {
++    private ResponseUtil() {
++    }
++
++    public static <T extends ServerResponseBase> void assertValidResponse(String actionMsg, T apiResponse) {
++        String errorMessage = "";
++        if (apiResponse == null) {
++            errorMessage = errorMessage + "Did not get a response from server";
++            throw new RuntimeException(actionMsg + "\n" + errorMessage);
++        }
++        if (apiResponse.hasFailed().booleanValue() && apiResponse.getErrorMessage() != null) {
++            errorMessage = errorMessage + "Server responded with:\n" + apiResponse.getErrorMessage();
++            throw new RuntimeException(actionMsg + "\n" + errorMessage);
++        }
++        if (apiResponse.hasFailed().booleanValue()) {
++            errorMessage = errorMessage + "Server did not specify reason";
++            throw new RuntimeException(actionMsg + "\n" + errorMessage);
++        }
++    }
++}
++
+--- a/com/gradle/publish/Util.java
++++ b/com/gradle/publish/Util.java
+@@ -1,33 +1,29 @@
+ package com.gradle.publish;
+ 
+ import com.gradle.publish.protocols.v1.models.ClientRequest;
++import java.net.URL;
+ import org.apache.http.client.methods.HttpUriRequest;
+ 
+-import java.net.URL;
++public class Util {
++    public static boolean isBlank(String src) {
++        return src == null || src.trim().isEmpty();
++    }
+ 
+-public class Util {
+-	public static boolean isBlank(String src) {
+-		return src == null || src.trim().isEmpty();
+-	}
++    public static <Resp, Req extends ClientRequest<Resp>> Resp convertResponse(Req request, HttpUriRequest http, String response, int statusCode) {
++        return Util.convertResponse(request, http.getURI().toString(), response, statusCode);
++    }
+ 
+-	public static <Resp, Req extends ClientRequest<Resp>>
+-	Resp convertResponse(Req request, HttpUriRequest http, String response, int statusCode) {
+-		return convertResponse(request, http.getURI().toString(), response, statusCode);
+-	}
++    public static <Resp, Req extends ClientRequest<Resp>> Resp convertResponse(Req request, URL url, String response, int statusCode) {
++        return Util.convertResponse(request, url.toExternalForm(), response, statusCode);
++    }
+ 
+-	public static <Resp, Req extends ClientRequest<Resp>>
+-	Resp convertResponse(Req request, URL url, String response, int statusCode) {
+-		return convertResponse(request, url.toExternalForm(), response, statusCode);
+-	}
+-
+-	public static <Resp, Req extends ClientRequest<Resp>>
+-	Resp convertResponse(Req request, String url, String response, int statusCode) {
++    public static <Resp, Req extends ClientRequest<Resp>> Resp convertResponse(Req request, String url, String response, int statusCode) {
+         try {
+             return request.convertResponse(response);
+-        } catch(Exception e) {
+-            // probably wrong url
+-            throw new RuntimeException("Error communicating with server.\n"
+-                + "URL " + url + " returned response code " + statusCode);
++        }
++        catch (Exception e) {
++            throw new RuntimeException("Error communicating with server.\nURL " + url + " returned response code " + statusCode);
+         }
+     }
+ }
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/AuthenticatedErrorResponse.java
+@@ -0,0 +1,11 @@
++package com.gradle.publish.protocols.v1.models;
++
++
++public class AuthenticatedErrorResponse
++extends FinalServerResponse
++implements AuthenticatedResponse {
++    public AuthenticatedErrorResponse(String errorMessage) {
++        super(true, errorMessage);
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/AuthenticatedResponse.java
+@@ -0,0 +1,8 @@
++package com.gradle.publish.protocols.v1.models;
++
++public interface AuthenticatedResponse {
++    public Boolean hasFailed();
++
++    public String getErrorMessage();
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/ClientGetRequest.java
+@@ -0,0 +1,17 @@
++package com.gradle.publish.protocols.v1.models;
++
++import com.gradle.protocols.JsonService;
++
++public abstract class ClientGetRequest<A>
++extends ClientRequestURL<A> {
++    @Override
++    public final String getRequestMethod() {
++        return "GET";
++    }
++
++    @Override
++    public final A convertResponse(String response) {
++        return JsonService.convertFromString(response, this.getServerResponseClass());
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/ClientPostRequest.java
+@@ -0,0 +1,29 @@
++package com.gradle.publish.protocols.v1.models;
++
++import com.gradle.protocols.JsonService;
++
++public abstract class ClientPostRequest<A>
++extends ClientRequestURL<A> {
++    @Override
++    public final String getRequestMethod() {
++        return "POST";
++    }
++
++    @Override
++    public final A convertResponse(String response) {
++        return JsonService.convertFromString(response, this.getServerResponseClass());
++    }
++
++    public final String getPostJsonString() {
++        return JsonService.convertToString(this);
++    }
++
++    public String getContentType() {
++        return "application/json; charset=utf-8";
++    }
++
++    public static <T extends ClientPostRequest<?>> T convertFromJson(Class<T> clazz, String json) {
++        return (T)((ClientPostRequest)JsonService.convertFromString(json, clazz));
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/ClientPutRequest.java
+@@ -0,0 +1,17 @@
++package com.gradle.publish.protocols.v1.models;
++
++import com.gradle.protocols.JsonService;
++
++public abstract class ClientPutRequest<A>
++extends ClientRequestURL<A> {
++    @Override
++    public final String getRequestMethod() {
++        return "PUT";
++    }
++
++    @Override
++    public final A convertResponse(String response) {
++        return JsonService.convertFromString(response, this.getServerResponseClass());
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/ClientRequest.java
+@@ -0,0 +1,10 @@
++package com.gradle.publish.protocols.v1.models;
++
++public interface ClientRequest<A> {
++    public String getRequestMethod();
++
++    public Class<A> getServerResponseClass();
++
++    public A convertResponse(String var1);
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/ClientRequestURL.java
+@@ -0,0 +1,8 @@
++package com.gradle.publish.protocols.v1.models;
++
++
++public abstract class ClientRequestURL<A>
++extends ProtocolURL
++implements ClientRequest<A> {
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/FinalServerResponse.java
+@@ -0,0 +1,11 @@
++package com.gradle.publish.protocols.v1.models;
++
++import com.gradle.protocols.ServerResponseBase;
++
++public abstract class FinalServerResponse
++extends ServerResponseBase {
++    public FinalServerResponse(Boolean failed, String errorMessage) {
++        super(failed, errorMessage);
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/GenericErrorResponse.java
+@@ -0,0 +1,10 @@
++package com.gradle.publish.protocols.v1.models;
++
++
++public class GenericErrorResponse
++extends FinalServerResponse {
++    public GenericErrorResponse(String errorMessage) {
++        super(true, errorMessage);
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/ProtocolURL.java
+@@ -0,0 +1,43 @@
++package com.gradle.publish.protocols.v1.models;
++
++import java.net.URLEncoder;
++import java.util.ArrayList;
++import java.util.List;
++
++abstract class ProtocolURL {
++    public static String PROTOCOL_VERSION = "1";
++
++    ProtocolURL() {
++    }
++
++    protected String encode(String s) {
++        try {
++            return URLEncoder.encode(s, "UTF-8").replaceAll("\\+", "%20");
++        }
++        catch (Exception e) {
++            throw new RuntimeException(e);
++        }
++    }
++
++    public final String requestProtocolURL() {
++        String thisPath = "";
++        List<String> urlPathList = this.getURLPathList();
++        for (String pathElem : urlPathList) {
++            thisPath = thisPath + pathElem;
++            if (urlPathList.lastIndexOf(pathElem) + 1 == urlPathList.size()) continue;
++            thisPath = thisPath + "/";
++        }
++        return "/api/v" + PROTOCOL_VERSION + "/" + thisPath;
++    }
++
++    protected List<String> toList(String ... args) {
++        ArrayList<String> list = new ArrayList<String>();
++        for (String a : args) {
++            list.add(a);
++        }
++        return list;
++    }
++
++    protected abstract List<String> getURLPathList();
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/ServerResponse.java
+@@ -0,0 +1,13 @@
++package com.gradle.publish.protocols.v1.models;
++
++import com.gradle.protocols.ServerResponseBase;
++
++public abstract class ServerResponse<A extends ClientRequest<?>>
++extends ServerResponseBase {
++    public ServerResponse(Boolean failed, String errorMessage) {
++        super(failed, errorMessage);
++    }
++
++    public abstract A getNextRequest();
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/login/LoginCheckRequest.java
+@@ -0,0 +1,24 @@
++package com.gradle.publish.protocols.v1.models.login;
++
++import com.gradle.publish.protocols.v1.models.ClientGetRequest;
++import java.util.List;
++
++public class LoginCheckRequest
++extends ClientGetRequest<LoginCheckResponse> {
++    private final String token;
++
++    public LoginCheckRequest(String token) {
++        this.token = token;
++    }
++
++    @Override
++    protected List<String> getURLPathList() {
++        return this.toList("login", "check", this.encode(this.token));
++    }
++
++    @Override
++    public Class<LoginCheckResponse> getServerResponseClass() {
++        return LoginCheckResponse.class;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/login/LoginCheckResponse.java
+@@ -0,0 +1,48 @@
++package com.gradle.publish.protocols.v1.models.login;
++
++import com.gradle.publish.protocols.v1.models.FinalServerResponse;
++
++public class LoginCheckResponse
++extends FinalServerResponse {
++    private final Boolean completed;
++    private final String successMessage;
++    private final String key;
++    private final String secret;
++
++    public LoginCheckResponse(String successMessage, String key, String secret) {
++        super(false, null);
++        this.successMessage = successMessage;
++        this.completed = true;
++        this.key = key;
++        this.secret = secret;
++    }
++
++    public LoginCheckResponse() {
++        super(false, null);
++        this.successMessage = null;
++        this.completed = false;
++        this.key = null;
++        this.secret = null;
++    }
++
++    public Boolean getCompleted() {
++        return this.completed;
++    }
++
++    public String getKey() {
++        return this.key;
++    }
++
++    public String getSecret() {
++        return this.secret;
++    }
++
++    public Boolean isCompleted() {
++        return this.completed;
++    }
++
++    public String getSuccessMessage() {
++        return this.successMessage;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/login/LoginInitRequest.java
+@@ -0,0 +1,24 @@
++package com.gradle.publish.protocols.v1.models.login;
++
++import com.gradle.publish.protocols.v1.models.ClientGetRequest;
++import java.util.List;
++
++public class LoginInitRequest
++extends ClientGetRequest<LoginInitResponse> {
++    private final String name;
++
++    public LoginInitRequest(String name) {
++        this.name = name;
++    }
++
++    @Override
++    public Class<LoginInitResponse> getServerResponseClass() {
++        return LoginInitResponse.class;
++    }
++
++    @Override
++    public List<String> getURLPathList() {
++        return this.toList("login", "init", this.encode(this.name));
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/login/LoginInitResponse.java
+@@ -0,0 +1,41 @@
++package com.gradle.publish.protocols.v1.models.login;
++
++import com.gradle.publish.protocols.v1.models.ServerResponse;
++
++public class LoginInitResponse
++extends ServerResponse<LoginCheckRequest> {
++    private final String token;
++    private final String validateUrl;
++
++    public LoginInitResponse(Boolean failed, String errorMessage, String token, String validateUrl) {
++        super(failed, errorMessage);
++        this.token = token;
++        this.validateUrl = validateUrl;
++    }
++
++    public LoginInitResponse(String token, String validateUrl) {
++        super(false, null);
++        this.token = token;
++        this.validateUrl = validateUrl;
++    }
++
++    public LoginInitResponse(String errorMessage) {
++        super(true, errorMessage);
++        this.token = null;
++        this.validateUrl = null;
++    }
++
++    public String getToken() {
++        return this.token;
++    }
++
++    public String getValidateUrl() {
++        return this.validateUrl;
++    }
++
++    @Override
++    public LoginCheckRequest getNextRequest() {
++        return new LoginCheckRequest(this.token);
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/ArtifactType.java
+@@ -0,0 +1,41 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++public enum ArtifactType {
++    JAR("jar"),
++    POM("pom"),
++    SOURCES("jar", "sources"),
++    JAVADOC("jar", "javadoc"),
++    GROOVYDOC("jar", "groovydoc");
++
++    private final String extension;
++    private final String classifier;
++
++    private ArtifactType(String extension, String classifier) {
++        this.extension = extension;
++        this.classifier = classifier;
++    }
++
++    private ArtifactType(String extension) {
++        this(extension, "");
++    }
++
++    public static ArtifactType find(String extension, String classifier) {
++        if (classifier == null) {
++            classifier = "";
++        }
++        for (ArtifactType type : ArtifactType.values()) {
++            if (!type.extension.equals(extension) || !type.classifier.equals(classifier)) continue;
++            return type;
++        }
++        return null;
++    }
++
++    public String getExtension() {
++        return this.extension;
++    }
++
++    public String getClassifier() {
++        return this.classifier.isEmpty() ? null : this.classifier;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/BuildMetadata.java
+@@ -0,0 +1,14 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++public class BuildMetadata {
++    private final String gradleVersion;
++
++    public BuildMetadata(String gradleVersion) {
++        this.gradleVersion = gradleVersion;
++    }
++
++    public String getGradleVersion() {
++        return this.gradleVersion;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/PublishActivateRequest.java
+@@ -0,0 +1,36 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++import com.gradle.publish.protocols.v1.models.ClientPostRequest;
++import java.util.List;
++
++public class PublishActivateRequest
++extends ClientPostRequest<PublishActivateResponse>
++implements PublishPluginRequestBase {
++    private final String pluginId;
++    private final String version;
++
++    public PublishActivateRequest(String pluginId, String version) {
++        this.pluginId = pluginId;
++        this.version = version;
++    }
++
++    @Override
++    public String getPluginId() {
++        return this.pluginId;
++    }
++
++    public String getVersion() {
++        return this.version;
++    }
++
++    @Override
++    public Class<PublishActivateResponse> getServerResponseClass() {
++        return PublishActivateResponse.class;
++    }
++
++    @Override
++    protected List<String> getURLPathList() {
++        return this.toList("publish", "versions", "activate", this.encode(this.pluginId), this.encode(this.version));
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/PublishActivateResponse.java
+@@ -0,0 +1,30 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++import com.gradle.publish.protocols.v1.models.AuthenticatedResponse;
++import com.gradle.publish.protocols.v1.models.FinalServerResponse;
++
++public class PublishActivateResponse
++extends FinalServerResponse
++implements AuthenticatedResponse {
++    private final String successMessage;
++
++    public PublishActivateResponse(String successMessage, Boolean failed, String errorMessage) {
++        super(failed, errorMessage);
++        this.successMessage = successMessage;
++    }
++
++    public PublishActivateResponse(Boolean failed, String errorMessage) {
++        super(failed, errorMessage);
++        this.successMessage = null;
++    }
++
++    public PublishActivateResponse(String successMessage) {
++        super(false, null);
++        this.successMessage = successMessage;
++    }
++
++    public String getSuccessMessage() {
++        return this.successMessage;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/PublishArtifact.java
+@@ -0,0 +1,20 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++public class PublishArtifact {
++    private final String hash;
++    private final String type;
++
++    public PublishArtifact(String type, String hash) {
++        this.type = type;
++        this.hash = hash;
++    }
++
++    public String getHash() {
++        return this.hash;
++    }
++
++    public String getType() {
++        return this.type;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/PublishMavenCoordinates.java
+@@ -0,0 +1,26 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++public class PublishMavenCoordinates {
++    private final String groupId;
++    private final String artifactId;
++    private final String version;
++
++    public PublishMavenCoordinates(String groupId, String artifactId, String version) {
++        this.groupId = groupId;
++        this.artifactId = artifactId;
++        this.version = version;
++    }
++
++    public String getGroupId() {
++        return this.groupId;
++    }
++
++    public String getArtifactId() {
++        return this.artifactId;
++    }
++
++    public String getVersion() {
++        return this.version;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/PublishNewVersionRequest.java
+@@ -0,0 +1,142 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++import com.gradle.publish.protocols.v1.models.ClientPostRequest;
++import java.sql.Timestamp;
++import java.util.ArrayList;
++import java.util.List;
++
++public class PublishNewVersionRequest
++extends ClientPostRequest<PublishNewVersionResponse>
++implements PublishPluginRequestBase {
++    private String pluginId;
++    private String pluginVersion;
++    private PublishMavenCoordinates mavenCoordinates;
++    private String displayName;
++    private BuildMetadata buildMetadata;
++    private String description;
++    private String webSite;
++    private String vcsUrl;
++    private List<String> tags = new ArrayList<String>();
++    private List<PublishArtifact> artifacts = new ArrayList<PublishArtifact>();
++    private Timestamp created = new Timestamp(System.currentTimeMillis());
++    private Timestamp updated = new Timestamp(System.currentTimeMillis());
++
++    public PublishNewVersionRequest() {
++    }
++
++    public PublishNewVersionRequest(String pluginId, String pluginVersion, BuildMetadata buildMetadata, PublishMavenCoordinates mavenCoordinates, String displayName) {
++        this.setPluginId(pluginId);
++        this.setPluginVersion(pluginVersion);
++        this.setBuildMetadata(buildMetadata);
++        this.setMavenCoordinates(mavenCoordinates);
++        this.setDisplayName(displayName);
++    }
++
++    @Override
++    public Class<PublishNewVersionResponse> getServerResponseClass() {
++        return PublishNewVersionResponse.class;
++    }
++
++    @Override
++    protected List<String> getURLPathList() {
++        return this.toList("publish", "versions", "new", this.encode(this.pluginId));
++    }
++
++    @Override
++    public String getPluginId() {
++        return this.pluginId;
++    }
++
++    public void setPluginId(String pluginId) {
++        this.pluginId = pluginId;
++    }
++
++    public String getPluginVersion() {
++        return this.pluginVersion;
++    }
++
++    public void setPluginVersion(String pluginVersion) {
++        this.pluginVersion = pluginVersion;
++    }
++
++    public String getDisplayName() {
++        return this.displayName;
++    }
++
++    public void setDisplayName(String displayName) {
++        this.displayName = displayName;
++    }
++
++    public PublishMavenCoordinates getMavenCoordinates() {
++        return this.mavenCoordinates;
++    }
++
++    public void setMavenCoordinates(PublishMavenCoordinates mavenCoordinates) {
++        this.mavenCoordinates = mavenCoordinates;
++    }
++
++    public String getDescription() {
++        return this.description;
++    }
++
++    public void setDescription(String description) {
++        this.description = description;
++    }
++
++    public String getWebSite() {
++        return this.webSite;
++    }
++
++    public void setWebSite(String webSite) {
++        this.webSite = webSite;
++    }
++
++    public String getVcsUrl() {
++        return this.vcsUrl;
++    }
++
++    public void setVcsUrl(String vcsUrl) {
++        this.vcsUrl = vcsUrl;
++    }
++
++    public List<String> getTags() {
++        return this.tags;
++    }
++
++    public void setTags(List<String> tags) {
++        this.tags = tags;
++    }
++
++    public List<PublishArtifact> getArtifacts() {
++        return this.artifacts;
++    }
++
++    public void setArtifacts(List<PublishArtifact> artifacts) {
++        this.artifacts = artifacts;
++    }
++
++    public Timestamp getCreated() {
++        return this.created;
++    }
++
++    public void setCreated(Timestamp created) {
++        this.created = created;
++    }
++
++    public Timestamp getUpdated() {
++        return this.updated;
++    }
++
++    public void setUpdated(Timestamp updated) {
++        this.updated = updated;
++    }
++
++    public BuildMetadata getBuildMetadata() {
++        return this.buildMetadata;
++    }
++
++    public void setBuildMetadata(BuildMetadata buildMetadata) {
++        this.buildMetadata = buildMetadata;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/PublishNewVersionResponse.java
+@@ -0,0 +1,62 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++import com.gradle.publish.protocols.v1.models.AuthenticatedResponse;
++import com.gradle.publish.protocols.v1.models.ServerResponse;
++import java.util.Map;
++
++public class PublishNewVersionResponse
++extends ServerResponse<PublishActivateRequest>
++implements AuthenticatedResponse {
++    private final String pluginId;
++    private final String version;
++    private final Map<String, String> publishTo;
++    private final String warningMessage;
++    private final Boolean warning;
++
++    public PublishNewVersionResponse(String pluginId, String version, Map<String, String> publishTo, String warningMessage) {
++        super(false, null);
++        this.pluginId = pluginId;
++        this.version = version;
++        this.publishTo = publishTo;
++        this.warningMessage = warningMessage;
++        this.warning = warningMessage != null;
++    }
++
++    public PublishNewVersionResponse(String errorMessage) {
++        super(true, errorMessage);
++        this.pluginId = null;
++        this.version = null;
++        this.publishTo = null;
++        this.warningMessage = null;
++        this.warning = false;
++    }
++
++    @Override
++    public PublishActivateRequest getNextRequest() {
++        if (this.pluginId != null && !this.hasFailed().booleanValue()) {
++            return new PublishActivateRequest(this.pluginId, this.version);
++        }
++        return null;
++    }
++
++    public String getPluginId() {
++        return this.pluginId;
++    }
++
++    public String getVersion() {
++        return this.version;
++    }
++
++    public Map<String, String> getPublishTo() {
++        return this.publishTo;
++    }
++
++    public String getWarningMessage() {
++        return this.warningMessage;
++    }
++
++    public Boolean hasWarning() {
++        return this.warning;
++    }
++}
++
+--- /dev/null
++++ b/com/gradle/publish/protocols/v1/models/publish/PublishPluginRequestBase.java
+@@ -0,0 +1,6 @@
++package com.gradle.publish.protocols.v1.models.publish;
++
++public interface PublishPluginRequestBase {
++    public String getPluginId();
++}
++
+--- /dev/null
++++ b/com/gradle/publish/upload/Uploader.java
+@@ -0,0 +1,48 @@
++package com.gradle.publish.upload;
++
++import org.apache.commons.io.IOUtils;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++
++public class Uploader {
++    public static void putFile(File file, String targetUrl) throws IOException {
++        Uploader.putStream(new FileInputStream(file), file.getAbsolutePath(), targetUrl);
++    }
++
++    /*
++     * WARNING - Removed try catching itself - possible behaviour change.
++     */
++    public static void putStream(InputStream src, String srcDesc, String targetUrl) throws IOException {
++        HttpURLConnection conn = null;
++        try {
++            conn = (HttpURLConnection)new URL(targetUrl).openConnection();
++            conn.setRequestMethod("PUT");
++            conn.setDoOutput(true);
++            conn.connect();
++            OutputStream os = conn.getOutputStream();
++            IOUtils.copy(src, os);
++            os.close();
++            int responseCode = conn.getResponseCode();
++            if (responseCode != 200) {
++                String msg = conn.getResponseMessage();
++                throw new IOException("Unexpected HTTP response while uploading " + srcDesc + ": " + responseCode + (msg != null && !msg.isEmpty() ? " " + msg : ""));
++            }
++        }
++        finally {
++            try {
++                src.close();
++            }
++            finally {
++                if (conn != null) {
++                    conn.disconnect();
++                }
++            }
++        }
++    }
++}
++

@@ -1,0 +1,445 @@
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -404,14 +404,6 @@
+                   "idea-plugin-additional-tests")
+     }
+ 
+-    "android-tests" {
+-        dependsOn("dist")
+-        dependsOn(":plugins:android-extensions-ide:test",
+-                  ":idea:idea-android:test",
+-                  ":kotlin-annotation-processing:test",
+-                  ":compiler:android-tests:test")
+-    }
+-
+     "plugins-tests" {
+         dependsOn("dist")
+         dependsOn(":plugins:plugins-tests:test",
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -37,7 +37,6 @@
+         ":compiler:light-classes",
+         ":compiler:cli",
+         ":compiler:incremental-compilation-impl",
+-        ":compiler:android-tests",
+         ":compiler.tests-common",
+         ":compiler:tests-common-jvm6",
+         ":js:js.ast",
+@@ -61,20 +60,12 @@
+         ":idea:ide-common",
+         ":idea:idea-core",
+         ":idea:kotlin-gradle-tooling",
+-        ":idea:idea-android",
+-        ":idea:idea-android-output-parser",
+         ":idea:idea-test-framework",
+         ":idea",
+         ":idea-runner",
+         ":eval4j",
+         ":j2k",
+-        ":plugins:lint",
+         ":plugins:kapt3-idea",
+-        ":plugins:android-extensions-compiler",
+-        ":kotlin-android-extensions",
+-        ":kotlin-android-extensions-runtime",
+-        ":plugins:android-extensions-ide",
+-        ":plugins:android-extensions-jps",
+         ":kotlin-allopen-compiler-plugin",
+         ":allopen-ide-plugin",
+         ":kotlin-noarg-compiler-plugin",
+@@ -104,7 +95,6 @@
+         ":prepare:formatter",
+         ":prepare:ide-lazy-resolver",
+         ":prepare:idea-plugin",
+-        ":android-lint",
+         ":prepare:mock-runtime-for-test",
+         ":kotlin-compiler",
+         ":kotlin-compiler-embeddable",
+@@ -132,7 +122,6 @@
+         ":ultimate",
+         ":ultimate:ultimate-runner",
+         ":kotlin-annotations-jvm",
+-        ":kotlin-annotations-android",
+ 
+         // plugin markers:
+         ':kotlin-gradle-plugin:plugin-marker',
+@@ -171,13 +160,6 @@
+ project(':compiler:ir.psi2ir').projectDir = "$rootDir/compiler/ir/ir.psi2ir" as File
+ project(':compiler:ir.ir2cfg').projectDir = "$rootDir/compiler/ir/ir.ir2cfg" as File
+ project(':kotlin-jps-plugin').projectDir = "$rootDir/prepare/jps-plugin" as File
+-project(':idea:idea-android-output-parser').projectDir = "$rootDir/idea/idea-android/idea-android-output-parser" as File
+-project(':plugins:android-extensions-compiler').projectDir = "$rootDir/plugins/android-extensions/android-extensions-compiler" as File
+-project(':kotlin-android-extensions').projectDir = "$rootDir/prepare/android-extensions-compiler-gradle" as File
+-project(':kotlin-android-extensions-runtime').projectDir = "$rootDir/plugins/android-extensions/android-extensions-runtime" as File
+-project(':plugins:android-extensions-ide').projectDir = "$rootDir/plugins/android-extensions/android-extensions-idea" as File
+-project(':plugins:android-extensions-jps').projectDir = "$rootDir/plugins/android-extensions/android-extensions-jps" as File
+-project(':android-lint').projectDir = "$rootDir/prepare/android-lint" as File
+ project(':kotlin-allopen-compiler-plugin').projectDir = "$rootDir/plugins/allopen/allopen-cli" as File
+ project(':allopen-ide-plugin').projectDir = "$rootDir/plugins/allopen/allopen-ide" as File
+ project(':kotlin-noarg-compiler-plugin').projectDir = "$rootDir/plugins/noarg/noarg-cli" as File
+@@ -202,7 +184,6 @@
+ project(':examples:kotlin-jsr223-local-example').projectDir = "$rootDir/libraries/examples/kotlin-jsr223-local-example" as File
+ project(':examples:kotlin-jsr223-daemon-local-eval-example').projectDir = "$rootDir/libraries/examples/kotlin-jsr223-daemon-local-eval-example" as File
+ project(':kotlin-annotations-jvm').projectDir = "$rootDir/libraries/tools/kotlin-annotations-jvm" as File
+-project(':kotlin-annotations-android').projectDir = "$rootDir/libraries/tools/kotlin-annotations-android" as File
+ 
+ // plugin markers:
+ project(':kotlin-gradle-plugin:plugin-marker').projectDir = file("$rootDir/libraries/tools/kotlin-gradle-plugin/plugin-marker")
+--- a/compiler.tests-common/build.gradle.kts
++++ b/compiler.tests-common/build.gradle.kts
+@@ -21,16 +21,17 @@
+     compile(project(":js:js.serializer"))
+     compile(project(":js:js.frontend"))
+     compile(project(":js:js.translator"))
+-    compileOnly(project(":plugins:android-extensions-compiler"))
+     compile(project(":kotlin-test:kotlin-test-jvm"))
+     compile(project(":compiler:tests-common-jvm6"))
+     compile(commonDep("junit:junit"))
+     compile(ideaSdkCoreDeps("intellij-core"))
+     compile(ideaSdkDeps("openapi", "idea", "idea_rt"))
+-    compile(preloadedDeps("dx", subdir = "android-5.0/lib"))
+ }
+ 
+ sourceSets {
+-    "main" { java.srcDir("../compiler/tests-common") }
++    "main" {
++        java.srcDir("../compiler/tests-common")
++        java.exclude("**/DxChecker.java")
++    }
+     "test" {}
+ }
+--- a/compiler/build.gradle.kts
++++ b/compiler/build.gradle.kts
+@@ -31,10 +31,9 @@
+         ":kotlin-test:kotlin-test-js",
+         ":kotlin-daemon-client",
+         ":kotlin-preloader",
+-        ":plugins:android-extensions-compiler",
+         ":kotlin-ant",
+-        ":kotlin-annotations-jvm",
+-        ":kotlin-annotations-android")
++        ":kotlin-annotations-jvm"
++        )
+ 
+ dependencies {
+     depDistProjects.forEach {
+--- a/generators/build.gradle.kts
++++ b/generators/build.gradle.kts
+@@ -24,10 +24,8 @@
+     compile(projectTests(":idea:idea-gradle"))
+     compile(projectTests(":idea:idea-maven"))
+     compile(projectTests(":j2k"))
+-    compile(projectTests(":idea:idea-android"))
+     compile(projectTests(":jps-plugin"))
+     compile(projectTests(":plugins:plugins-tests"))
+-    compile(projectTests(":plugins:android-extensions-ide"))
+     compile(projectTests(":kotlin-annotation-processing"))
+     compile(projectTests(":plugins:uast-kotlin"))
+     compile(projectTests(":js:js.tests"))
+@@ -50,7 +48,6 @@
+     testRuntime(ideaPluginDeps("coverage", "jacocoant", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("java-decompiler", plugin = "java-decompiler"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+--- a/idea/build.gradle.kts
++++ b/idea/build.gradle.kts
+@@ -62,14 +62,11 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "testng"))
+ 
+     testRuntime(project(":plugins:kapt3-idea")) { isTransitive = false }
+ 
+     // deps below are test runtime deps, but made test compile to split compilation and running to reduce mem req
+-    testCompile(project(":plugins:android-extensions-compiler"))
+-    testCompile(project(":plugins:android-extensions-ide")) { isTransitive = false }
+     testCompile(project(":allopen-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-allopen-compiler-plugin"))
+     testCompile(project(":noarg-ide-plugin")) { isTransitive = false }
+@@ -77,8 +74,6 @@
+     testCompile(project(":plugins:annotation-based-compiler-plugins-ide-support")) { isTransitive = false }
+     testCompile(project(":sam-with-receiver-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-sam-with-receiver-compiler-plugin"))
+-    testCompile(project(":idea:idea-android")) { isTransitive = false }
+-    testCompile(project(":plugins:lint")) { isTransitive = false }
+     testCompile(project(":plugins:uast-kotlin"))
+ 
+     (rootProject.extra["compilerModules"] as Array<String>).forEach {
+--- a/idea/idea-core/build.gradle.kts
++++ b/idea/idea-core/build.gradle.kts
+@@ -11,7 +11,6 @@
+     compile(project(":j2k"))
+     compile(project(":idea:ide-common"))
+     compile(project(":idea:idea-jps-common"))
+-    compile(project(":plugins:android-extensions-compiler"))
+     compile(ideaSdkCoreDeps("intellij-core", "util"))
+     compile(ideaSdkDeps("openapi", "idea"))
+     compile(ideaPluginDeps("gradle-tooling-api", "gradle", plugin = "gradle"))
+--- a/idea/idea-gradle/build.gradle.kts
++++ b/idea/idea-gradle/build.gradle.kts
+@@ -23,10 +23,7 @@
+     testCompile(ideaSdkDeps("groovy-all"))
+ 
+     testRuntime(project(":idea:idea-jvm"))
+-    testRuntime(project(":idea:idea-android"))
+     testRuntime(project(":plugins:kapt3-idea"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+-    testRuntime(project(":plugins:lint"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+@@ -40,7 +37,6 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("jacocoant", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+--- a/idea/idea-maven/build.gradle.kts
++++ b/idea/idea-maven/build.gradle.kts
+@@ -24,9 +24,6 @@
+     testCompileOnly(ideaPluginDeps("maven", "maven-server-api", plugin = "maven"))
+ 
+     testRuntime(project(":idea:idea-jvm"))
+-    testRuntime(project(":idea:idea-android"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+-    testRuntime(project(":plugins:lint"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+@@ -38,7 +35,6 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("jacocoant", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+--- a/j2k/build.gradle.kts
++++ b/j2k/build.gradle.kts
+@@ -19,8 +19,6 @@
+     testCompile(commonDep("junit:junit"))
+     testCompile(project(":compiler.tests-common"))
+     testRuntime(project(":idea:idea-jvm"))
+-    testRuntime(project(":idea:idea-android"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+@@ -30,7 +28,6 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "coverage"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "junit"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "testng"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "IntelliLang"))
+--- a/plugins/kapt3-idea/build.gradle.kts
++++ b/plugins/kapt3-idea/build.gradle.kts
+@@ -9,7 +9,6 @@
+     compile(project(":kotlin-annotation-processing"))
+     compile(ideaSdkDeps("openapi", "external-system-rt"))
+     compile(ideaPluginDeps("gradle-core", "gradle-tooling-api", "gradle", plugin = "gradle"))
+-    compile(ideaPluginDeps("android", plugin = "android"))
+ }
+ 
+ sourceSets {
+--- a/plugins/plugins-tests/build.gradle.kts
++++ b/plugins/plugins-tests/build.gradle.kts
+@@ -6,9 +6,6 @@
+     testCompile(project(":compiler:backend"))
+     testCompile(project(":compiler:cli"))
+     testCompile(project(":compiler.tests-common"))
+-    testCompile(project(":plugins:android-extensions-compiler"))
+-    testCompile(project(":plugins:android-extensions-ide"))
+-    testCompile(project(":kotlin-android-extensions-runtime"))
+     testCompile(project(":allopen-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-allopen-compiler-plugin"))
+     testCompile(project(":noarg-ide-plugin")) { isTransitive = false }
+@@ -16,20 +13,16 @@
+     testCompile(project(":plugins:annotation-based-compiler-plugins-ide-support")) { isTransitive = false }
+     testCompile(project(":sam-with-receiver-ide-plugin")) { isTransitive = false }
+     testCompile(project(":kotlin-sam-with-receiver-compiler-plugin"))
+-    testCompile(project(":idea:idea-android")) { isTransitive = false }
+-    testCompile(project(":plugins:lint")) { isTransitive = false }
+     testCompile(project(":plugins:uast-kotlin"))
+     testCompile(projectDist(":kotlin-test:kotlin-test-jvm"))
+     testCompile(projectTests(":jps-plugin"))
+     testCompile(commonDep("junit:junit"))
+     testCompileOnly(ideaSdkDeps("jps-builders"))
+     testCompile(ideaSdkDeps("jps-build-test", subdir = "jps/test"))
+-    testCompile(ideaPluginDeps("*.jar", plugin = "android", subdir = "lib/jps"))
+     testRuntime(project(":jps-plugin"))
+     testRuntime(ideaSdkDeps("*.jar"))
+     testRuntime(ideaPluginDeps("idea-junit", "resources_en", plugin = "junit"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "gradle"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+ }
+ 
+ sourceSets {
+@@ -39,10 +32,8 @@
+ 
+ testsJar {}
+ 
+-evaluationDependsOn(":kotlin-android-extensions-runtime")
+ 
+ projectTest {
+-    environment("ANDROID_EXTENSIONS_RUNTIME_CLASSES", getSourceSetsFrom(":kotlin-android-extensions-runtime")["main"].output.classesDirs.asPath)
+     dependsOnTaskIfExistsRec("dist", project = rootProject)
+     workingDir = rootDir
+ }
+--- a/plugins/sam-with-receiver/sam-with-receiver-ide/build.gradle.kts
++++ b/plugins/sam-with-receiver/sam-with-receiver-ide/build.gradle.kts
+@@ -10,7 +10,6 @@
+     compile(project(":compiler:frontend"))
+     compile(project(":compiler:frontend.java"))
+     compile(project(":idea:idea-core"))
+-    compile(project(":idea:idea-android"))
+     compile(project(":idea"))
+ }
+ 
+--- a/plugins/uast-kotlin/build.gradle.kts
++++ b/plugins/uast-kotlin/build.gradle.kts
+@@ -19,15 +19,12 @@
+     testRuntime(ideaPluginDeps("*.jar", plugin = "junit"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "gradle"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "Groovy"))
+-    testRuntime(ideaPluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "maven", optional = true))
+     testRuntime(ideaPluginDeps("*.jar", plugin = "properties"))
+-    testRuntime(project(":idea:idea-android"))
+     testRuntime(project(":idea:idea-gradle"))
+     testRuntime(project(":sam-with-receiver-ide-plugin"))
+     testRuntime(project(":allopen-ide-plugin"))
+     testRuntime(project(":noarg-ide-plugin"))
+-    testRuntime(project(":plugins:android-extensions-ide"))
+ }
+ 
+ sourceSets {
+--- a/prepare/idea-plugin/build.gradle.kts
++++ b/prepare/idea-plugin/build.gradle.kts
+@@ -50,8 +50,6 @@
+         ":compiler:frontend.script",
+         ":idea:ide-common",
+         ":idea",
+-        ":idea:idea-android",
+-        ":idea:idea-android-output-parser",
+         ":idea:idea-core",
+         ":idea:idea-jvm",
+         ":idea:idea-jps-common",
+--- a/prepare/jps-plugin/build.gradle.kts
++++ b/prepare/jps-plugin/build.gradle.kts
+@@ -28,8 +28,8 @@
+         ":jps-plugin",
+         ":kotlin-preloader",
+         ":compiler:util",
+-        ":core:util.runtime",
+-        ":plugins:android-extensions-jps")
++        ":core:util.runtime"
++        )
+ 
+ val fatJarContents by configurations.creating
+ 
+--- a/ultimate/build.gradle.kts
++++ b/ultimate/build.gradle.kts
+@@ -56,7 +56,6 @@
+     testCompile(projectDist(":kotlin-test:kotlin-test-jvm"))
+     testCompile(project(":compiler.tests-common")) { isTransitive = false }
+     testCompile(project(":idea:idea-test-framework")) { isTransitive = false }
+-    testCompile(project(":plugins:lint")) { isTransitive = false }
+     testCompile(project(":idea:idea-jvm")) { isTransitive = false }
+     testCompile(project(":generators")) { isTransitive = false }
+     testCompile(projectTests(":idea"))
+@@ -66,10 +65,7 @@
+ 
+     testRuntime(projectDist(":kotlin-script-runtime"))
+     testRuntime(projectRuntimeJar(":kotlin-compiler"))
+-    testRuntime(project(":plugins:android-extensions-ide")) { isTransitive = false }
+-    testRuntime(project(":plugins:android-extensions-compiler")) { isTransitive = false }
+     testRuntime(project(":plugins:annotation-based-compiler-plugins-ide-support")) { isTransitive = false }
+-    testRuntime(project(":idea:idea-android")) { isTransitive = false }
+     testRuntime(project(":idea:idea-maven")) { isTransitive = false }
+     testRuntime(project(":idea:idea-jps-common")) { isTransitive = false }
+     testRuntime(project(":idea:formatter")) { isTransitive = false }
+@@ -83,7 +79,6 @@
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "properties"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "coverage"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "maven"))
+-    testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "android"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "testng"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "IntelliLang"))
+     testRuntime(ideaUltimatePluginDeps("*.jar", plugin = "testng"))
+--- a/compiler/tests-common/org/jetbrains/kotlin/codegen/CodegenTestCase.java
++++ b/compiler/tests-common/org/jetbrains/kotlin/codegen/CodegenTestCase.java
+@@ -440,10 +440,6 @@
+             try {
+                 classFileFactory =
+                         GenerationUtils.compileFiles(myFiles.getPsiFiles(), myEnvironment, getClassBuilderFactory()).getFactory();
+-
+-                if (verifyWithDex() && DxChecker.RUN_DX_CHECKER) {
+-                    DxChecker.check(classFileFactory);
+-                }
+             }
+             catch (Throwable e) {
+                 e.printStackTrace();
+diff --git a/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt b/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt
+--- a/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt
++++ b/plugins/kapt3-idea/src/org/jetbrains/kotlin/kapt/idea/KaptProjectResolverExtension.kt
+@@ -16,7 +16,6 @@
+ 
+ package org.jetbrains.kotlin.kapt.idea
+ 
+-import com.android.tools.idea.gradle.project.model.AndroidModuleModel
+ import com.intellij.openapi.externalSystem.model.DataNode
+ import com.intellij.openapi.externalSystem.model.ProjectKeys
+ import com.intellij.openapi.externalSystem.model.project.*
+@@ -74,7 +73,6 @@
+ 
+         if (kaptModel.isEnabled) {
+             for (sourceSet in kaptModel.sourceSets) {
+-                populateAndroidModuleModelIfNeeded(ideModule, sourceSet)
+ 
+                 val sourceSetDataNode = ideModule.findGradleSourceSet(sourceSet.sourceSetName) ?: continue
+ 
+@@ -100,36 +98,6 @@
+         }
+ 
+         super.populateModuleExtraModels(gradleModule, ideModule)
+-    }
+-
+-    private fun populateAndroidModuleModelIfNeeded(ideModule: DataNode<ModuleData>, sourceSet: KaptSourceSetModel) {
+-        if (true) return
+-
+-        ideModule.findAndroidModuleModel()?.let { androidModelAny ->
+-            // We can cast to AndroidModuleModel cause we already checked in findAndroidModuleModel() that the class exists
+-
+-            val androidModel = androidModelAny.data as? AndroidModuleModel
+-            val generatedKotlinSources = sourceSet.generatedKotlinSourcesDirFile
+-
+-            if (androidModel != null && generatedKotlinSources != null) {
+-                // Looks like we can't add generated class root as a library dependency
+-                androidModel.registerExtraGeneratedSourceFolder(generatedKotlinSources)
+-            }
+-        }
+-    }
+-
+-    private fun DataNode<ModuleData>.findAndroidModuleModel(): DataNode<*>? {
+-        val modelClassName = "com.android.tools.idea.gradle.project.model.AndroidModuleModel"
+-        val node = children.firstOrNull { it.key.dataType == modelClassName } ?: return null
+-        return if (!hasClassInClasspath(modelClassName)) null else node
+-    }
+-
+-    private fun hasClassInClasspath(name: String): Boolean {
+-        return try {
+-            Class.forName(name) != null
+-        } catch (thr: Throwable) {
+-            false
+-        }
+     }
+ 
+     private fun DataNode<ModuleData>.findGradleSourceSet(sourceSetName: String): DataNode<GradleSourceSetData>? {

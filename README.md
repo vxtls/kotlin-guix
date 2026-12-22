@@ -15,7 +15,14 @@ The build works up to Kotlin 1.1.2-5 (2017-06-12).
 
 ## How to build
 
-    guix build -f kotlin.scm
+Gradle 4.2.1 uses the source-built Zinc package from the adjacent
+`scala-guix` checkout.
+
+    guix time-machine -C channels.scm -- build -L . -L ../scala-guix -f kotlin.scm
+
+To build the Gradle distribution on its own:
+
+    guix time-machine -C channels.scm -- build -L . -L ../scala-guix -e '(@@ (kotlin) gradle-4.2.1)'
 
 ## Credits
 

@@ -1,5 +1,4 @@
 diff --git a/build.xml b/build.xml
-index 0ee4aea..b8f1d10 100644
 --- a/build.xml
 +++ b/build.xml
 @@ -21,6 +21,7 @@
@@ -10,7 +9,7 @@ index 0ee4aea..b8f1d10 100644
  
      <property environment="env"/>
      <property name="tools.jar" value="${env.JDK_18}/lib/tools.jar"/>
-@@ -61,15 +62,16 @@
+@@ -61,15 +62,17 @@
          <pathelement location="${tools.jar}"/>
  
          <fileset dir="${basedir}/lib" includes="**/*.jar"/>
@@ -20,7 +19,7 @@ index 0ee4aea..b8f1d10 100644
          <fileset dir="${dependencies}" includes="javaslang-2.0.6.jar"/>
 +        <fileset dir="${dependencies}" includes="jansi-native.jar"/>
          <fileset dir="${dependencies}" includes="json-org.jar"/>
--        <fileset dir="${dependencies}" includes="kotlinx-coroutines-core.jar"/>
+         <fileset dir="${dependencies}" includes="kotlinx-coroutines-core.jar"/>
          <fileset dir="${basedir}/ideaSDK/jps" includes="jps-model.jar"/>
      </path>
  
@@ -30,7 +29,7 @@ index 0ee4aea..b8f1d10 100644
  
      <path id="javac2.classpath">
          <pathelement location="${idea.sdk}/lib/javac2.jar"/>
-@@ -83,6 +84,7 @@
+@@ -83,6 +86,7 @@
          <include name="core/descriptors/src"/>
          <include name="core/deserialization/src"/>
          <include name="core/util.runtime/src"/>
@@ -38,7 +37,7 @@ index 0ee4aea..b8f1d10 100644
          <include name="compiler/backend/src"/>
          <include name="compiler/backend-common/src"/>
          <include name="compiler/ir/backend.common/src"/>
-@@ -385,28 +387,28 @@
+@@ -385,25 +389,26 @@
                  </fileset>
  
                  <zipgroupfileset dir="${basedir}/lib" includes="*.jar"/>
@@ -74,11 +73,8 @@ index 0ee4aea..b8f1d10 100644
 +                <zipfileset src="${dependencies}/jansi-native.jar"/>
                  <zipfileset src="${dependencies}/json-org.jar"/>
                  <zipfileset src="${protobuf.jar}"/>
--                <zipfileset src="${dependencies}/kotlinx-coroutines-core.jar"/>
- 
-                 <manifest>
-                     <attribute name="Built-By" value="${manifest.impl.vendor}"/>
-@@ -437,7 +438,7 @@
+                 <zipfileset src="${dependencies}/kotlinx-coroutines-core.jar"/>
+@@ -437,7 +442,7 @@
  
      <target name="compiler-fork">
          <local name="jvmargs" />
@@ -87,7 +83,7 @@ index 0ee4aea..b8f1d10 100644
              <isset property="compiler.ant.fork.jvmargs" />
          </condition>
  
-@@ -452,6 +453,8 @@
+@@ -452,6 +457,8 @@
              </classpath>
              <arg line="-Dbootstrap.or.local.build=${bootstrap.or.local.build}" />
              <arg line="-Dbuild.number=${build.number}" />
@@ -96,7 +92,7 @@ index 0ee4aea..b8f1d10 100644
              <arg line="-f" />
              <arg line="build.xml" />
              <arg line="compiler" />
-@@ -462,9 +465,11 @@
+@@ -462,9 +469,11 @@
          <cleandir dir="${output}/classes/compiler"/>
  
          <javac2 destdir="${output}/classes/compiler" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
@@ -108,7 +104,7 @@ index 0ee4aea..b8f1d10 100644
              </withKotlin>
              <skip pattern="kotlin/Metadata"/>
              <src refid="compilerSources.path"/>
-@@ -551,6 +556,7 @@
+@@ -551,6 +560,7 @@
          <cleandir dir="${output}/classes/kotlin-build-common-test"/>
  
          <javac2 destdir="${output}/classes/kotlin-build-common-test" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
@@ -116,7 +112,7 @@ index 0ee4aea..b8f1d10 100644
                  source="${java.target}" target="${java.target}">
              <withKotlin modulename="kotlin-build-common"/>
              <skip pattern="kotlin/Metadata"/>
-@@ -824,6 +830,7 @@
+@@ -824,6 +834,7 @@
      <target name="ant-tools">
          <cleandir dir="${output}/classes/ant"/>
          <javac2 destdir="${output}/classes/ant" debug="true" debuglevel="lines,vars,source" includeAntRuntime="false"
@@ -124,7 +120,7 @@ index 0ee4aea..b8f1d10 100644
                  source="${java.target}" target="${java.target}">
              <withKotlin modulename="kotlin-ant-tools">
                  <compilerarg value="-version"/>
-@@ -947,20 +954,23 @@
+@@ -947,27 +958,34 @@
                  <equals arg1="${build.number}" arg2="snapshot" />
              </condition>
  
@@ -160,7 +156,6 @@ index 0ee4aea..b8f1d10 100644
          </sequential>
      </macrodef>
  
-@@ -977,6 +988,10 @@
      <target name="gradle-runtime">
          <run-gradle-build tasks="clean dist publish" />
  
@@ -171,12 +166,12 @@ index 0ee4aea..b8f1d10 100644
          <!-- legacy artifact, required for migration on teamcity -->
          <jar destfile="${output}/kotlin-reflect-sources-for-maven.jar" />
      </target>
-@@ -983,7 +998,7 @@
+@@ -983,7 +1001,7 @@
              depends="gradle-runtime,mock-runtime-for-test"/>
  
      <target name="other-artifacts"
 -            depends="android-extensions-compiler,android-extensions-runtime,allopen-compiler-plugin,noarg-compiler-plugin,sam-with-receiver-compiler-plugin,source-sections-compiler-plugin,annotation-processing,daemon-client,compiler-client-embeddable,kotlin-build-common-test" />
-+            depends="sam-with-receiver-compiler-plugin,annotation-processing,daemon-client,compiler-client-embeddable,kotlin-build-common-test" />
++            depends="allopen-compiler-plugin,noarg-compiler-plugin,sam-with-receiver-compiler-plugin,source-sections-compiler-plugin,annotation-processing,daemon-client,compiler-client-embeddable,kotlin-build-common-test" />
  
      <target name="dist"
              depends="clean,init,prepare-dist,preloader,runner,serialize-builtins,compiler-fork,compiler-sources,ant-tools,runtime,other-artifacts"
@@ -226,27 +221,6 @@ index 7c6ed94..8008e39 100644
                         else -> null
                     }
  
-diff --git a/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt b/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt
-index 05b353c..f6c8c25 100644
---- a/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt
-+++ b/compiler/frontend.script/src/org/jetbrains/kotlin/script/AsyncDependencyResolverWrapper.kt
-@@ -16,7 +16,6 @@
- 
- package org.jetbrains.kotlin.script
- 
--import kotlinx.coroutines.experimental.runBlocking
- import kotlin.script.experimental.dependencies.DependenciesResolver
- import kotlin.script.dependencies.Environment
- import kotlin.script.dependencies.ScriptContents
-@@ -30,7 +29,7 @@ class AsyncDependencyResolverWrapper(
-     override fun resolve(
-             scriptContents: ScriptContents, environment: Environment
-     ): DependenciesResolver.ResolveResult
--            = runBlocking { delegate.resolveAsync(scriptContents, environment) }
-+            = throw NotImplementedError()
- 
- 
-     suspend override fun resolveAsync(
 diff --git a/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt b/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt
 index 7e129c3..d4451ed 100644
 --- a/compiler/frontend/src/org/jetbrains/kotlin/cfg/ControlFlowInfo.kt

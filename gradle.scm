@@ -1,7 +1,156 @@
 ;;; Gradle packages needed for the Kotlin 1.1.x bootstrap chain.
 
 (use-modules (guix build utils)
-             (guix svn-download))
+             (guix build-system gnu)
+             (guix utils)
+             (guix svn-download)
+             (gnu packages ncurses)
+             (gnu packages python)
+             ((gnu packages ruby-xyz) #:select (ruby-asciidoctor))
+             ((findbugs) #:select (java-findbugs-2.0.1))
+             ((scala-build) #:select (zinc-0.3.15)))
+
+(define gradle-zinc-maven
+  (package
+    (inherit zinc-0.3.15)
+    (name "gradle-zinc-maven")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:modules '((guix build utils))
+           #:builder
+           #~(begin
+               (use-modules (guix build utils))
+               (invoke (search-input-file %build-inputs "/bin/python3")
+                       #$(local-file "zinc-maven.py")
+                       #$(file-append zinc-0.3.15 "/lib")
+                       (string-append #$output "/lib/m2")))))
+    (inputs (list zinc-0.3.15))
+    (native-inputs (list python-minimal))
+    (synopsis "Zinc and sbt compiler libraries in Maven layout")
+    (description "This package stages Gradle's Scala compiler dependencies
+from the source-built Zinc distribution in an offline Maven repository.")))
+
+(define gradle-ncurses-abi5
+  (package
+    (inherit ncurses)
+    (name "gradle-ncurses-abi5")
+    (arguments
+     (substitute-keyword-arguments (package-arguments ncurses)
+       ((#:configure-flags flags)
+        #~(append (delete "--enable-widec" #$flags)
+                  '("--disable-widec" "--with-abi-version=5")))
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            ;; This phase creates aliases for the wide-character ABI 6 build.
+            (delete 'post-install)))))))
+
+(define gradle-x86-jni-headers
+  (with-parameters ((%current-system "x86_64-linux"))
+    (computed-file "gradle-x86-jni-headers"
+      (with-imported-modules '((guix build utils))
+        #~(begin
+            (use-modules (guix build utils))
+            (copy-recursively (string-append #$icedtea-8:jdk "/include")
+                              #$output))))))
+
+(define (gradle-native-platform-linux architecture suffix curses)
+  (let* ((platform (string-append "linux-" architecture suffix))
+         (artifact (string-append "native-platform-" platform))
+         (library (if curses "libnative-platform-curses.so"
+                      "libnative-platform.so"))
+         (base (@@ (gradle) java-native-plafform-0.14-base))
+         ;; The JNI declarations are shared by both x86 architectures.
+         (headers (with-parameters ((%current-system "x86_64-linux"))
+                    (@@ (gradle) java-native-platform-0.14/java-only))))
+    (package
+      (inherit base)
+      (name (string-append "java-" artifact))
+      (build-system gnu-build-system)
+      (arguments
+       (list #:tests? #f
+             #:phases
+             #~(modify-phases %standard-phases
+                 (delete 'configure)
+                 (replace 'build
+                   (lambda* (#:key inputs #:allow-other-keys)
+                     (let* ((jni-headers #$gradle-x86-jni-headers)
+                            (curses #$(and curses #t))
+                            (curses-lib
+                             (and curses
+                                  (dirname
+                                   (search-input-file inputs "/lib/libncurses.so"))))
+                            (resource (string-append
+                                       "net/rubygrapefruit/platform/"
+                                       #$platform "/" #$library)))
+                       (mkdir-p (dirname resource))
+                       (apply invoke "g++"
+                              "-shared" "-fPIC" "-O2" "-D_FILE_OFFSET_BITS=64"
+                              "-I" jni-headers
+                              "-I" (string-append jni-headers "/linux")
+                              "-I" (string-append #$headers "/include")
+                              "-I" "src/shared/headers"
+                              (string-append "-Wl,-soname," #$library)
+                              "-o" resource
+                              (append
+                               (find-files "src/shared/cpp" "\\.cpp$")
+                               (find-files (if curses "src/curses/cpp" "src/main/cpp")
+                                           "\\.cpp$")
+                               (if curses
+                                   (list (string-append "-L" curses-lib)
+                                         (string-append "-Wl,-rpath," curses-lib)
+                                         "-lncurses")
+                                   '())))
+                       (invoke "strip" "--strip-unneeded" resource)
+                       (utime resource 315532800 315532800)
+                       ;; Keep ELF store references visible to the Guix scanner.
+                       (invoke "zip" "-0" "-X" (string-append #$artifact ".jar")
+                               resource))))
+                 (replace 'install
+                   (lambda _
+                     (install-file (string-append #$artifact ".jar")
+                                   (string-append #$output "/share/java")))))))
+      (native-inputs (list zip))
+      (inputs (if curses (list curses) '())))))
+
+(define gradle-native-platform-linux-amd64-ncurses5
+  (gradle-native-platform-linux "amd64" "-ncurses5" gradle-ncurses-abi5))
+
+(define %gradle-native-platform-linux-i386
+  (list (gradle-native-platform-linux "i386" "" #f)
+        (gradle-native-platform-linux "i386" "-ncurses5" gradle-ncurses-abi5)
+        (gradle-native-platform-linux "i386" "-ncurses6" ncurses)))
+
+(define gradle-native-platform-linux-libraries
+  (package
+    (name "gradle-native-platform-linux-libraries")
+    (version "0.14")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:modules '((guix build utils))
+           #:builder
+           #~(begin
+               (use-modules (guix build utils))
+               (let ((directory (string-append #$output "/share/java")))
+                 (mkdir-p directory)
+                 (for-each
+                  (lambda (package)
+                    (for-each (lambda (jar)
+                                (symlink jar (string-append directory "/"
+                                                            (basename jar))))
+                              (find-files (string-append package "/share/java")
+                                          "\\.jar$")))
+                  (list #$gradle-native-platform-linux-amd64-ncurses5
+                        #$@(map (lambda (package)
+                                  (with-parameters ((%current-system "i686-linux"))
+                                    package))
+                                %gradle-native-platform-linux-i386)))))))
+    (home-page "https://github.com/gradle/native-platform/")
+    (synopsis "Additional Linux native-platform JNI libraries for Gradle")
+    (description "This package supplies the native-platform libraries for
+Linux i386 and Linux amd64 with ncurses ABI 5.")
+    (license license:asl2.0)))
 
 (define %gradle-kotlin-dsl-0.11.1-version "0.11.1")
 (define %gradle-kotlin-dsl-0.11.1-sha256
@@ -140,7 +289,8 @@
 
 (define* (maven-source-jar-package name group artifact version hash inputs
                                   #:key (encoding "UTF-8")
-                                  (exclude-java-files '()))
+                                  (exclude-java-files '())
+                                  (plexus-metadata? #f))
   (package
     (name name)
     (version version)
@@ -208,7 +358,16 @@
                         "-encoding" ,encoding
                         "-cp" classpath
                         "-d" "build/classes"
-                        sources)))
+                        sources))
+               ,@(if plexus-metadata?
+                     '((invoke "java" "-cp"
+                               (string-append classpath ":build/classes")
+                               "org.codehaus.plexus.metadata.PlexusMetadataGeneratorCli"
+                               "--source" "."
+                               "--output" "build/classes/META-INF/plexus/components.xml"
+                               "--classes" "build/classes"
+                               "--descriptors" "build/classes/META-INF"))
+                     '()))
              (invoke "jar" "cf" ,(string-append artifact ".jar")
                      "-C" "build/classes" ".")
              #t))
@@ -221,7 +380,9 @@
              #t)))))
     (inputs inputs)
     (native-inputs
-     (list unzip))
+     (if plexus-metadata?
+         (list unzip java-plexus-component-metadata)
+         (list unzip)))
     (home-page "https://repo1.maven.org/maven2/")
     (synopsis (string-append artifact " source-built jar"))
     (description
@@ -323,6 +484,73 @@ layout expected by Gradle 4.2.1's documentation build.")
                    (license:non-copyleft
                     "https://ubuntu.com/legal/font-licence")))))
 
+(define gradle-jansi-native-sources
+  (package
+    (inherit java-jansi-native)
+    (name "gradle-jansi-native-sources")
+    (arguments
+     (list #:jar-name "jansi-native.jar"
+           #:source-dir "src/main/java"
+           #:tests? #f
+           #:phases
+           #~(modify-phases %standard-phases
+               (add-after 'build 'generate-native-sources
+                 (lambda _
+                   (mkdir-p "hawtjni-resources")
+                   (invoke "tar" "xf" #$(package-source java-hawtjni)
+                           "-C" "hawtjni-resources" "--strip-components=5"
+                           "--wildcards" "*/hawtjni-generator/src/main/resources/*")
+                   (invoke "java" "-cp"
+                           (string-append "hawtjni-resources:" (getenv "CLASSPATH"))
+                           "org.fusesource.hawtjni.generator.HawtJNI"
+                           "-n" "jansi" "-o" "generated"
+                           "-p" "org.fusesource.jansi.internal" "build/classes")))
+               (replace 'install
+                 (lambda _
+                   (copy-recursively "generated" (string-append #$output "/src"))
+                   (for-each (lambda (source)
+                               (install-file source (string-append #$output "/src")))
+                             (find-files "src/main/native-package/src"
+                                         "^jansi(_ttyname)?\\.[ch]$"))
+                   (copy-recursively "build/classes/org/fusesource/jansi/internal"
+                                     (string-append #$output "/classes")))))))
+    (propagated-inputs '())
+    (inputs (modify-inputs (package-inputs java-hawtjni)
+              (prepend java-hawtjni java-geronimo-xbean-asm-util)))))
+
+(define gradle-jansi-native-library
+  (package
+    (inherit java-jansi-native)
+    (name "gradle-jansi-native-library")
+    (source #f)
+    (build-system gnu-build-system)
+    (arguments
+     (let ((sources (with-parameters ((%current-system "x86_64-linux"))
+                      gradle-jansi-native-sources)))
+       (list #:tests? #f
+             #:phases
+             #~(modify-phases %standard-phases
+                 (delete 'unpack)
+                 (delete 'configure)
+                 (replace 'build
+                   (lambda _
+                     (let ((source (string-append #$sources "/src"))
+                           (jni-headers #$gradle-x86-jni-headers))
+                       (apply invoke "gcc" "-shared" "-fPIC" "-O2" "-fstack-protector"
+                              "-Wl,-soname,libjansi.so" "-o" "libjansi.so"
+                              "-I" jni-headers
+                              "-I" (string-append jni-headers "/linux")
+                              ;; Linux/glibc features checked by upstream custom.m4.
+                              "-DHAVE_UNISTD_H" "-DHAVE_STDLIB_H" "-DHAVE_STRINGS_H"
+                              "-DHAVE_ISATTY" "-DHAVE_TTYNAME" "-DHAVE_TCGETATTR"
+                              "-DHAVE_TCSETATTR" "-DHAVE_IOCTL" "-DHAVE_IOCTL_H"
+                              "-DHAVE_OPENPTY" "-DHAVE_PTY_H" "-DHAVE_TERMIOS_H"
+                              (find-files source "^(jansi.*|hawtjni)\\.c$")))))
+                 (replace 'install
+                   (lambda _
+                     (install-file "libjansi.so" (string-append #$output "/lib"))))))))
+    (propagated-inputs '())))
+
 (define java-jansi-1.14
   (package
     (inherit (@@ (gradle) java-jansi-1))
@@ -343,22 +571,29 @@ layout expected by Gradle 4.2.1's documentation build.")
         `(modify-phases ,phases
            (add-after 'build 'embed-jansi-native
              (lambda* (#:key inputs #:allow-other-keys)
-               (let ((native-jar
-                      (car (find-files (assoc-ref inputs "java-jansi-native")
-                                       "jansi-native-.*\\.jar$"))))
-                 (mkdir-p "build/jansi-native")
-                 (with-directory-excursion "build/jansi-native"
-                   (invoke "jar" "xf" native-jar))
+               (let ((hawtjni-jar
+                      (search-input-file
+                       inputs
+                       ,(string-append "/lib/m2/org/fusesource/hawtjni/hawtjni-runtime/"
+                                       (package-version java-hawtjni) "/hawtjni-runtime-"
+                                       (package-version java-hawtjni) ".jar")))
+                     (resources "build/classes/META-INF/native"))
                  (copy-recursively
-                  "build/jansi-native/org/fusesource/jansi/internal"
+                  ,(file-append gradle-jansi-native-sources "/classes")
                   "build/classes/org/fusesource/jansi/internal")
-                 (copy-recursively
-                  "build/jansi-native/META-INF/native"
-                  "build/classes/META-INF/native")
+                 (install-file
+                  ,(file-append gradle-jansi-native-library "/lib/libjansi.so")
+                  (string-append resources "/linux64"))
+                 (install-file
+                  ,(with-parameters ((%current-system "i686-linux"))
+                     (file-append gradle-jansi-native-library "/lib/libjansi.so"))
+                  (string-append resources "/linux32"))
+                 (with-directory-excursion "build/classes"
+                   (invoke "jar" "xf" hawtjni-jar "org/fusesource/hawtjni/runtime"))
                  (invoke "jar" "-cf" "build/jar/jansi.jar"
                          "-C" "build/classes" "."))))))))
     (propagated-inputs
-     (list java-jansi-native))))
+     (list java-jansi-native java-hawtjni))))
 
 (define java-bouncycastle-1.57
   (package
@@ -392,6 +627,16 @@ layout expected by Gradle 4.2.1's documentation build.")
        (sha256
         (base32 %gson-2.7-sha256))))))
 
+(define java-jzlib-1.1.3
+  (package
+    (inherit
+     (maven-source-jar-package
+      "java-jzlib" "com.jcraft" "jzlib" "1.1.3"
+      "1ksq2rnfyjwhmiwp16lh1zx8g5ia4nj602yqwzk28w6f85wxdsrm"
+      '()))
+    (home-page "https://www.jcraft.com/jzlib/")
+    (license license:bsd-3)))
+
 (define java-jsch-0.1.54
   (package
     (inherit java-jsch)
@@ -402,7 +647,18 @@ layout expected by Gradle 4.2.1's documentation build.")
        (uri (string-append "mirror://sourceforge/jsch/jsch/"
                            version "/jsch-" version ".zip"))
        (sha256
-        (base32 %jsch-0.1.54-sha256))))))
+        (base32 %jsch-0.1.54-sha256))))
+    (inputs (list java-jzlib-1.1.3))
+    (arguments
+     (substitute-keyword-arguments (package-arguments java-jsch)
+       ((#:phases phases '%standard-phases)
+        `(modify-phases ,phases
+           (add-before 'build 'provide-jzlib
+             (lambda* (#:key inputs #:allow-other-keys)
+               ;; The upstream Ant build enables Compression.java when its
+               ;; library path contains JZlib.
+               (install-file (search-input-file inputs "/share/java/jzlib.jar")
+                             "lib")))))))))
 
 (define java-log4j-1.2.12
   (package
@@ -567,7 +823,8 @@ layout expected by Gradle 4.2.1's documentation build.")
    %wagon-file-2.4-sources-sha256
    (list java-plexus-component-annotations-1.5.5
          java-plexus-utils-2.0.6
-         maven-wagon-provider-api-2.4)))
+         maven-wagon-provider-api-2.4)
+   #:plexus-metadata? #t))
 
 (define maven-wagon-http-shared4-2.4
   (maven-source-jar-package
@@ -605,7 +862,8 @@ layout expected by Gradle 4.2.1's documentation build.")
          java-sonatype-aether-api-1.13
          java-sonatype-aether-spi-1.13
          java-sonatype-aether-util-1.13
-         maven-wagon-provider-api-2.4)))
+         maven-wagon-provider-api-2.4)
+   #:plexus-metadata? #t))
 
 (define java-jatl-0.2.2
   (maven-source-jar-package
@@ -625,6 +883,16 @@ layout expected by Gradle 4.2.1's documentation build.")
    "java-jcifs" "jcifs" "jcifs" "1.3.17"
    %jcifs-1.3.17-sources-sha256
    (list java-javaee-servletapi)))
+
+(define java-xml-apis-1.3.04
+  (package
+    (inherit
+     (maven-source-jar-package
+      "java-xml-apis" "xml-apis" "xml-apis" "1.3.04"
+      "1jiphdnzj1mc5z6m2f0k8bm8h8887hdrk1bs9d645m97ayd2246k"
+      '()))
+    (home-page "https://xerces.apache.org/xml-commons/")
+    (license (package-license java-jaxp))))
 
 (define java-xerces-2.9.1
   (package
@@ -1567,19 +1835,20 @@ supports Java, HTML, XHTML, XML and LZX languages and outputs to XHTML.")
     (propagated-inputs
      (list apache-commons-parent-pom-24))))
 
-(define java-jcip-annotations-1.0
+(define java-jsr305-1.3.9
   (package
-    (name "java-jcip-annotations")
-    (version "1.0")
+    (inherit java-jsr305)
+    (version "1.3.9")
     (source
      (origin
-       (method url-fetch)
-       (uri (string-append
-             "https://repo1.maven.org/maven2/net/jcip/jcip-annotations/"
-             version "/jcip-annotations-" version "-sources.jar"))
+       ;; Gitiles archives contain download-time timestamps.
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://chromium.googlesource.com/external/jsr-305")
+             (commit "151fd3976210c6b79117e30b02aee86a20ff5c7f")))
+       (file-name (git-file-name "jsr305" version))
        (sha256
-        (base32 "0kl11669rs5g9zcxalshkgpzi58smbpkis1d6wjqmkz377j6mbg3"))))
-    (build-system ant-build-system)
+        (base32 "0vr8lmbl51sv83dpw59nylcdwb41bsqkhjgir7ma4pw4ls4ryf1g"))))
     (arguments
      `(#:jdk ,icedtea-8
        #:tests? #f
@@ -1593,54 +1862,9 @@ supports Java, HTML, XHTML, XML and LZX languages and outputs to XHTML.")
                     "-source" "1.5"
                     "-target" "1.5"
                     "-d" "build/classes"
-                    (find-files "src/net" "\\.java$"))
-             (invoke "jar" "-cf"
-                     (string-append "jcip-annotations-" ,version ".jar")
+                    (find-files "ri/src/main/java" "\\.java$"))
+             (invoke "jar" "-cf" "jsr305.jar"
                      "-C" "build/classes" ".")))
-         (add-before 'install 'generate-pom.xml
-           (generate-pom.xml "pom.xml"
-             "net.jcip" "jcip-annotations" ,version))
-         (replace 'install
-           (install-from-pom "pom.xml")))))
-    (home-page "http://www.jcip.net")
-    (synopsis "Java Concurrency in Practice annotations")
-    (description
-     "JCIP annotations provide thread-safety annotation types used by Java
-Concurrency in Practice.")
-    (license
-     (license:non-copyleft "https://creativecommons.org/licenses/by/2.5/"))))
-
-(define java-jsr305-1.3.9
-  (package
-    (inherit java-jsr305)
-    (version "1.3.9")
-    (source
-     (origin
-       (method url-fetch)
-       (uri (string-append
-             "https://chromium.googlesource.com/external/jsr-305/+archive/"
-             "151fd3976210c6b79117e30b02aee86a20ff5c7f.tar.gz"))
-       (sha256
-        (base32 "0hnrqnbkpi1k795zqbaj259w9357rmzyxs7wv0pn60w516gginn6"))))
-    (arguments
-     `(#:jdk ,icedtea-8
-       #:tests? #f
-       #:phases
-       (modify-phases %standard-phases
-         (delete 'configure)
-         (replace 'build
-           (lambda _
-             (let ((source-dir (if (file-exists? "ri/src/main/java")
-                                   "ri/src/main/java"
-                                   "../ri/src/main/java")))
-               (mkdir-p "build/classes")
-               (apply invoke "javac"
-                      "-source" "1.5"
-                      "-target" "1.5"
-                      "-d" "build/classes"
-                      (find-files source-dir "\\.java$"))
-               (invoke "jar" "-cf" "jsr305.jar"
-                       "-C" "build/classes" "."))))
          (add-before 'install 'create-pom
            (generate-pom.xml "pom.xml"
              "com.google.code.findbugs" "jsr305" ,version))
@@ -1681,6 +1905,11 @@ Concurrency in Practice.")
     (inherit java-slf4j-api)
     (version (package-version java-slf4j-parent-1.7.10))
     (source (package-source java-slf4j-parent-1.7.10))
+    (arguments
+     (substitute-keyword-arguments (package-arguments java-slf4j-api)
+       ((#:test-exclude exclude '("**/Abstract*.java"))
+        ;; Ant's JUnit 3 runner ignores the benchmark's JUnit 4 @Ignore.
+        (cons "**/MessageFormatterPerfTest.java" exclude))))
     (propagated-inputs
      (list java-slf4j-parent-1.7.10))))
 
@@ -1762,12 +1991,40 @@ Concurrency in Practice.")
    %snakeyaml-1.6-sources-sha256
    '()))
 
+(define java-bsh-2.0b4
+  (package
+    (inherit java-bsh)
+    (version "2.0b4")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (string-append "https://archive.debian.org/debian/pool/main/b/bsh/bsh_"
+                           version ".orig.tar.gz"))
+       (sha256
+        (base32 "1xs0wgk49psza8zx3km1zyvzp6i4ykm02f1yl7glzbv797dn8skp"))
+       (modules '((guix build utils)))
+       (snippet '(for-each delete-file (find-files "." "\\.jar$")))))
+    (arguments
+     (list #:build-target "jarall"
+           #:tests? #f               ;The distribution uses interactive tests.
+           #:make-flags
+           '(list "-DDATE=" "-Dexclude-bsf=" "-Djjtree.notRequired=true"
+                  "-Djavacc.notRequired=true")
+           #:phases
+           #~(modify-phases %standard-phases
+               (replace 'install
+                 (lambda _
+                   (let ((lib (string-append #$output "/share/java")))
+                     (install-file "dist/bsh-2.0b4.jar" lib)))))))
+    (native-inputs '())
+    (license license:lgpl2.1+)))
+
 (define java-testng-6.3.1
   (maven-source-jar-package
    "java-testng" "org.testng" "testng" "6.3.1"
    %testng-6.3.1-sources-sha256
    (list ant-1.9.6
-         java-bsh
+         java-bsh-2.0b4
          java-guice
          java-jcommander-1.12
          java-junit
@@ -1856,7 +2113,8 @@ Concurrency in Practice.")
        (sha256
         (base32 %gradle-4.2.1-sha256))
        (patches
-        '("vendor/gradle-guix/patches/gradle-bootstrap-4.5.1-single-jar.patch"))
+        '("vendor/gradle-guix/patches/gradle-bootstrap-4.5.1-single-jar.patch"
+          "patches/gradle-4.2.1-ant-bootstrap-ide.patch"))
        (modules '((guix build utils)))
        (snippet '(begin
                    (for-each delete-file
@@ -1915,38 +2173,9 @@ Concurrency in Practice.")
                              "subprojects/ear"
                              "subprojects/ide"
                              "subprojects/wrapper"))
-                 (mkdir-p
-                  "merged-src/src/main/java/org/gradle/language/scala")
-                 (mkdir-p
-                  "merged-src/src/main/java/org/gradle/language/scala/internal")
-                 (copy-file
-                  "subprojects/language-scala/src/main/java/org/gradle/language/scala/ScalaPlatform.java"
-                  "merged-src/src/main/java/org/gradle/language/scala/ScalaPlatform.java")
-                 (copy-file
-                  "subprojects/language-scala/src/main/java/org/gradle/language/scala/internal/DefaultScalaPlatform.java"
-                  "merged-src/src/main/java/org/gradle/language/scala/internal/DefaultScalaPlatform.java")
-                 (mkdir-p
-                  "merged-src/src/main/java/org/gradle/api/plugins/scala")
-                 (call-with-output-file
-                     "merged-src/src/main/java/org/gradle/api/plugins/scala/ScalaBasePlugin.java"
-                   (lambda (port)
-                     (display
-                      "package org.gradle.api.plugins.scala;\n\nimport org.gradle.api.Plugin;\nimport org.gradle.api.Project;\n\npublic class ScalaBasePlugin implements Plugin<Project> {\n    public void apply(Project project) {\n    }\n}\n"
-                      port)))
-                 (mkdir-p
-                  "merged-src/src/main/java/org/gradle/language/scala/plugins")
-                 (call-with-output-file
-                     "merged-src/src/main/java/org/gradle/language/scala/plugins/ScalaLanguagePlugin.java"
-                   (lambda (port)
-                     (display
-                      "package org.gradle.language.scala.plugins;\n\nimport org.gradle.api.Plugin;\nimport org.gradle.api.Project;\n\npublic class ScalaLanguagePlugin implements Plugin<Project> {\n    public void apply(Project project) {\n    }\n}\n"
-                      port)))
-                 (call-with-output-file
-                     "merged-src/src/main/java/org/gradle/plugins/ide/idea/internal/IdeaScalaConfigurer.java"
-                   (lambda (port)
-                     (display
-                      "package org.gradle.plugins.ide.idea.internal;\n\nimport org.gradle.api.Project;\n\npublic class IdeaScalaConfigurer {\n    public IdeaScalaConfigurer(Project rootProject) {\n    }\n\n    public void configure() {\n    }\n}\n"
-                      port))))))
+                 ;; This class needs the Scala projects, which are built by Gradle.
+                 (delete-file
+                  "merged-src/src/main/java/org/gradle/plugins/ide/idea/internal/IdeaScalaConfigurer.java"))))
            (add-after 'generate-build-receipt
                       'generate-gradle-4.2.1-build-receipt
              (lambda _
@@ -2240,6 +2469,11 @@ val PluginDependenciesSpec.`kotlin-dsl`: PluginDependencySpec~%~
                (install-artifact
                 "org.jetbrains.kotlin" "kotlin-stdlib" ,%gradle-4.2.1-kotlin-version
                 (string-append kotlin-lib "/kotlin-stdlib.jar")
+                '(("org.jetbrains" "annotations" "13.0")))
+               (install-artifact
+                "org.jetbrains" "annotations" "13.0"
+                (string-append (assoc-ref inputs "intellij-annotations")
+                               "/share/java/intellij-annotations.jar")
                 '())
                (install-artifact
                 "org.jetbrains.kotlin" "kotlin-reflect" ,%gradle-4.2.1-kotlin-version
@@ -2886,7 +3120,8 @@ Gradle 4.2.x bootstrap chain.")
                              (find-files "." ".*\\.(a|class|exe|jar|zip)$"))
                    #t))))
 	    (native-inputs
-	     (modify-inputs
+	     (cons (list "compile-jdk" icedtea-8 "jdk")
+	      (modify-inputs
            (package-native-inputs gradle-package-with-gradle-4.2.1-bootstrap)
 	       (replace "ant" ant-1.9.6)
 	       (append gradle-4.2.1-bootstrap-with-ant
@@ -2908,15 +3143,19 @@ Gradle 4.2.x bootstrap chain.")
 		               java-commons-codec-1.6
 		               java-commons-compress-1.14
 		               java-commons-io-2.2
-		               java-jcip-annotations-1.0
+                       java-findbugs-2.0.1
+                       gradle-zinc-maven
+                       gradle-native-platform-linux-libraries
 		               java-jsr305-1.3.9
-		               java-jsch-0.1.54
+                               java-jsch-0.1.54
+                               java-jzlib-1.1.3
 		               java-jatl-0.2.2
 		               java-httpcomponents-httpclient-4.4.1
 		               java-httpcomponents-httpcore-4.4.4
 		               java-jcifs-1.3.17
 		               java-nekohtml-1.9.14
-		               java-xerces-2.9.1
+                               java-xerces-2.9.1
+                               java-xml-apis-1.3.04
 		               java-aws-java-sdk-core-1.11.6
 		               java-aws-java-sdk-kms-1.11.6
 		               java-aws-java-sdk-s3-1.11.6
@@ -2930,13 +3169,17 @@ Gradle 4.2.x bootstrap chain.")
 		               java-google-http-client-jackson2-1.22.0
 		               java-google-oauth-client-1.22.0
 		               java-joda-time-2.8.2
-		               java-testng-6.3.1
+                               java-testng-6.3.1
+                               java-bsh-2.0b4
+                               java-hamcrest-core
+                               java-jcommander-1.12
+                               java-snakeyaml-1.6
 		               java-plexus-classworlds-2.4
 		               java-plexus-component-annotations-1.5.5
 		               java-plexus-container-default-1.5.5
 		               java-plexus-interpolation-1.14
 		               java-plexus-sec-dispatcher-1.3
-		               java-plexus-utils-2.0.6
+		               java-plexus-utils
 		               maven-wagon-file-2.4
 		               maven-wagon-http-2.4
 		               maven-wagon-http-shared4-2.4
@@ -2958,13 +3201,46 @@ Gradle 4.2.x bootstrap chain.")
 		               maven-3.0.4-settings
 		               maven-3.0.4-settings-builder
 		               js-jquery-min-1.11.0
-		               gradle-kotlin-dsl-0.11.1)))
+               gradle-kotlin-dsl-0.11.1
+               ruby-asciidoctor))))
     (arguments
      (substitute-keyword-arguments
          (package-arguments gradle-package-with-gradle-4.2.1-bootstrap)
        ((#:phases phases '%standard-phases)
         `(modify-phases ,phases
            (delete 'rename-kts-build-files)
+           (replace 'remove-complex-dependencies
+             (lambda _
+               ;; The distribution builds the original Scala and IDE plugins.
+               ;; These buildSrc tasks need release tooling or CI services.
+               (for-each delete-file
+                         '("buildSrc/src/main/groovy/org/gradle/build/docs/CacheableAsciidoctorTask.groovy"
+                           "buildSrc/src/main/groovy/org/gradle/testing/DistributedPerformanceTest.groovy"
+                           "buildSrc/src/main/groovy/org/gradle/testing/PerformanceTest.java"))
+               (for-each delete-file-recursively
+                         '("buildSrc/src/main/groovy/org/gradle/binarycompatibility"
+                           "buildSrc/src/test/groovy/org/gradle/binarycompatibility"
+                           "buildSrc/src/main/groovy/org/gradle/testing/performance"
+                           "buildSrc/src/test/groovy/org/gradle/testing/performance"))
+               (substitute* (find-files "." "\\.gradle$")
+                 ((" crossVersionTest[A-Za-z]+ " all)
+                  (string-append "// " all)))))
+           (add-before 'build 'omit-xcode
+             (lambda _
+               (with-directory-excursion "subprojects/ide-native"
+                 (substitute* "ide-native.gradle"
+                   (("    compile libraries\\.plist\n") ""))
+                 (for-each delete-file
+                           '("src/main/java/org/gradle/api/internal/PropertyListTransformer.java"
+                             "src/main/java/org/gradle/plugins/ide/api/PropertyListGeneratorTask.java"
+                             "src/main/java/org/gradle/plugins/ide/internal/generator/PropertyListPersistableConfigurationObject.java"
+                             "src/main/resources/META-INF/gradle-plugins/org.gradle.xcode.properties"
+                             "src/main/resources/META-INF/services/org.gradle.internal.service.scopes.PluginServiceRegistry"))
+                 (for-each delete-file-recursively
+                           '("src/main/java/org/gradle/ide/xcode"
+                             "src/test/groovy/org/gradle/ide/xcode"
+                             "src/testFixtures/groovy/org/gradle/ide/xcode")))))
+
            (replace 'patch-asm-version
              (lambda _
 	               (substitute* "gradle/dependencies.gradle"
@@ -3015,10 +3291,46 @@ Gradle 4.2.x bootstrap chain.")
            (replace 'patch-versions
              (lambda _
                (substitute* "gradle/dependencies.gradle"
+                         (("junit:junit:4\\.12@jar")
+                          "junit:junit:4.12")
+                         ;; Guix's Modello-generated readers use the newer
+                         ;; Plexus XML pull parser API.
+                         (("org\\.codehaus\\.plexus:plexus-utils:2\\.0\\.6@jar")
+                          (string-append "org.codehaus.plexus:plexus-utils:"
+                                         ,(package-version java-plexus-utils)
+                                         "@jar"))
+                         (("commons-cli:commons-cli:1\\.2@jar")
+                          (string-append "commons-cli:commons-cli:"
+                                         ,(package-version java-commons-cli)
+                                         "@jar"))
+                         (("dependencies\\.module\\('biz\\.aQute\\.bnd:biz\\.aQute\\.bndlib:3\\.4\\.0'\\)")
+                          (string-append
+                           "dependencies.module('biz.aQute.bnd:biz.aQute.bndlib:"
+                           ,(package-version java-aqute-bndlib)
+                           "') { dependency 'biz.aQute.bnd:biz.aQute.bndlib.libg:"
+                           ,(package-version java-aqute-libg)
+                           "' }"))
 	                 (("com\\.google\\.guava:guava-jdk5:17\\.0@jar")
 	                  (string-append "com.google.guava:guava:"
 	                                 ,(package-version java-guava-patched-20)
 	                                 "@jar")))
+                       (substitute* "subprojects/maven/maven.gradle"
+                         (("org\\.sonatype\\.pmaven:pmaven-(common|groovy):0\\.8-20100325@jar"
+                           _ module)
+                          (string-append
+                           "org.sonatype.pmaven:pmaven-" module ":"
+                           ,(package-version (@@ (gradle) maven-sonatype-polyglot-common))
+                           "@jar")))
+                       (substitute* "subprojects/javascript/javascript.gradle"
+                         (("org\\.mozilla:rhino:1\\.7R3")
+                          (string-append
+                           "org.mozilla:rhino:"
+                           ,(package-version (@ (gnu packages javascript) rhino)))))
+                       (call-with-output-file "gradle/guix-api-macro.rb"
+                         (lambda (port)
+                           (display
+                            "require 'asciidoctor/extensions'\nrequire 'cgi'\n\nclass GradleApiInlineMacro < Asciidoctor::Extensions::InlineMacroProcessor\n  use_dsl\n  named :api\n\n  def process(parent, target, attrs)\n    class_name, method = target.split('#', 2)\n    element = %(<apilink class=\"#{CGI.escapeHTML(class_name)}\")\n    element += %( method=\"#{CGI.escapeHTML(method.gsub(/\\\\s*,\\\\s*/, ', '))}\") if method\n    create_inline_pass(parent, element + ' />')\n  end\nend\n\nAsciidoctor::Extensions.register do\n  inline_macro GradleApiInlineMacro\nend\n"
+                            port)))
                (substitute* "buildSrc/build.gradle"
                  (("com\\.google\\.guava:guava-jdk5:14\\.0\\.1@jar")
                   (string-append "com.google.guava:guava:"
@@ -3042,10 +3354,8 @@ Gradle 4.2.x bootstrap chain.")
 		                 (("maven \\{ url \"https://plugins\\.gradle\\.org/m2/?/\" \\}")
 		                  "mavenLocal()"))
 		               (substitute* "buildSrc/build.gradle"
-		                 (("compile 'org\\.ow2\\.asm:asm-all:\\[5\\.0\\.3,\\)'")
-		                  (string-append "compile 'org.ow2.asm:asm-all:"
-		                                 ,(package-version java-asm-all-5)
-		                                 "'"))
+                         (("compile 'org\\.ow2\\.asm:asm-all:[^']+'")
+                          "compile files('guix-asm.jar')")
 		                 (("compile \"org\\.jsoup:jsoup:\\[1\\.6\\.3, 2\\)\"")
 		                  "compile \"org.jsoup:jsoup:1.10.3\"")
 		                 (("compile \"org\\.jsoup:jsoup:1\\.6\\.3\"")
@@ -3078,6 +3388,28 @@ Gradle 4.2.x bootstrap chain.")
 		               (substitute* "gradle/testSetup.gradle"
 		                 (("offline: gradle\\.startParameter\\.offline")
 		                  "offline: true"))
+                       (substitute* "gradle/dependencies.gradle"
+                         (("libraries\\.asm = 'org\\.ow2\\.asm:asm:[^']+'")
+                          (string-append "libraries.asm = 'org.ow2.asm:asm:"
+                                         ,(package-version java-asm) "'"))
+                         (("libraries\\.asm_all = 'org\\.ow2\\.asm:asm-all:[^']+'")
+                          (string-append "libraries.asm_all = 'org.ow2.asm:asm-all:"
+                                         ,(package-version java-asm-all-5) "'"))
+                         (("libraries\\.asm_commons = 'org\\.ow2\\.asm:asm-commons:[^']+'")
+                          (string-append
+                           "libraries.asm_commons = 'org.ow2.asm:asm-commons:"
+                           ,(package-version java-asm-commons-6) "'"))
+                         (("libraries\\.asm_tree = 'org\\.ow2\\.asm:asm-tree:[^']+'")
+                          (string-append
+                           "libraries.asm_tree = 'org.ow2.asm:asm-tree:"
+                           ,(package-version java-asm-tree-6) "'"))
+                         (("libraries\\.asm_util = 'org\\.ow2\\.asm:asm-util:[^']+'")
+                          (string-append "libraries.asm_util = 'org.ow2.asm:asm-util:"
+                                         ,(package-version java-asm) "'"))
+                         (("libraries\\.asm_analysis = 'org\\.ow2\\.asm:asm-analysis:[^']+'")
+                          (string-append
+                           "libraries.asm_analysis = 'org.ow2.asm:asm-analysis:"
+                           ,(package-version java-asm) "'")))
 		               (substitute* "gradle/dependencies.gradle"
 		                 (("            \\} else if \\(details\\.requested\\.group == 'cglib'\\) \\{\\n                details\\.useTarget\\(libraries\\.cglib\\)\\n            \\}")
 		                  (string-append
@@ -3091,22 +3423,30 @@ Gradle 4.2.x bootstrap chain.")
 		                  "")
 		                 (("apply plugin: 'org\\.asciidoctor\\.convert'\n")
 		                  "")
-		                 (("tasks\\.withType\\(CacheableAsciidoctorTask\\) \\{")
-		                  "if (false) {")
-		                 (("tasks\\.remove\\(asciidoctor\\)")
-		                  "// Guix bootstrap builds docs without the Gradle Asciidoctor plugin.")
-		                 (("task userguideAsciidoc\\(type: CacheableAsciidoctorTask\\) \\{")
-		                  "task userguideAsciidoc {")
-		                 (("    sourceDir = userguideSrcDir")
-		                  "    outputs.dir asciidocOutputDir")
-		                 (("    sources \\{ include '\\*\\.adoc' \\}")
-		                  "    doLast {\n        mkdir asciidocOutputDir")
-		                 (("    outputDir = asciidocOutputDir")
-		                  (string-append
-		                   "        file(\"$asciidocOutputDir/gettingStarted.xml\").text = "
-		                   "'<chapter xmlns=\"http://docbook.org/ns/docbook\" "
-		                   "version=\"5.0\"><title>Getting Started</title></chapter>'\n"
-		                   "    }"))
+			                 (("tasks\\.withType\\(CacheableAsciidoctorTask\\) \\{")
+			                  "if (false) {")
+			                 (("tasks\\.remove\\(asciidoctor\\)")
+			                  "")
+			                 (("task userguideAsciidoc\\(type: CacheableAsciidoctorTask\\) \\{")
+			                  "task userguideAsciidoc {")
+			                 (("    sourceDir = userguideSrcDir")
+                          "    inputs.dir userguideSrcDir\n    outputs.dir asciidocOutputDir")
+			                 (("    sources \\{ include '\\*\\.adoc' \\}")
+                          (string-append
+                           "    doLast {\n"
+                           "        mkdir asciidocOutputDir\n"
+                           "        def apiMacro = new File(rootProject.projectDir, 'gradle/guix-api-macro.rb')\n"
+                           "        fileTree(userguideSrcDir) { include '*.adoc' }.files.each { source ->\n"
+                           "            exec {\n"
+                           "                executable = 'asciidoctor'\n"
+                           "                args '-b', 'docbook5', '-d', 'book', '-D', asciidocOutputDir.absolutePath,\n"
+                           "                    '-r', apiMacro.absolutePath, '-a', 'website=http://www.gradle.org',\n"
+                           "                    source.absolutePath\n"
+                           "            }\n"
+                           "        }\n"
+                           "    }"))
+			                 (("    outputDir = asciidocOutputDir")
+			                  "")
 		                 (("task checkstyleApi\\(type: Checkstyle\\) \\{")
 		                  "task checkstyleApi {")
 		                 (("    source javadocAll\\.source")
@@ -3198,6 +3538,16 @@ settingsEvaluated { settings ->
 }
 	")
 		                   port))))))
+		           (add-after 'prepare-build-environment 'stage-buildsrc-asm
+                     (lambda* (#:key inputs #:allow-other-keys)
+                       ;; The bootstrap's API classloader hides ASM, and
+                       ;; buildSrc drops JAR paths already used by the launcher.
+                       (copy-file
+                        (search-input-file inputs
+                         ,(string-append "/lib/m2/org/ow2/asm/asm/"
+                                         (package-version java-asm) "/asm-"
+                                         (package-version java-asm) ".jar"))
+                        "buildSrc/guix-asm.jar")))
 		           (add-after 'prepare-build-environment 'add-gradle-4.2.1-maven-metadata
 		             (lambda _
 		               (let* ((repository
@@ -3371,7 +3721,11 @@ settingsEvaluated { settings ->
 			                  (string-append ,java-jsch-0.1.54
 			                                 "/share/java/jsch-"
 			                                 ,(package-version java-jsch-0.1.54)
-			                                 ".jar"))
+			                                 ".jar")
+                                  '(("com.jcraft" "jzlib" "1.1.3")))
+                                 (install-local-artifact
+                                  "com.jcraft" "jzlib" "1.1.3"
+                                  (string-append ,java-jzlib-1.1.3 "/share/java/jzlib.jar"))
 			                 (install-local-artifact
 			                  "com.google.code.gson" "gson"
 			                  ,(package-version java-gson-2.7)
@@ -3405,7 +3759,11 @@ settingsEvaluated { settings ->
 			                  "xerces" "xercesImpl"
 			                  ,(package-version java-xerces-2.9.1)
 			                  (string-append ,java-xerces-2.9.1
-			                                 "/share/java/xercesImpl.jar"))
+			                                 "/share/java/xercesImpl.jar")
+                                  '(("xml-apis" "xml-apis" "1.3.04")))
+                                 (install-local-artifact
+                                  "xml-apis" "xml-apis" "1.3.04"
+                                  (string-append ,java-xml-apis-1.3.04 "/share/java/xml-apis.jar"))
 				                 (install-local-artifact
 				                  "net.sourceforge.nekohtml" "nekohtml"
 				                  ,(package-version java-nekohtml-1.9.14)
@@ -3476,7 +3834,48 @@ settingsEvaluated { settings ->
 				                  "org.testng" "testng"
 				                  ,(package-version java-testng-6.3.1)
 				                  (string-append ,java-testng-6.3.1
-				                                 "/share/java/testng.jar"))
+				                                 "/share/java/testng.jar")
+                                          '(("org.beanshell" "bsh" "2.0b4")
+                                            ("com.beust" "jcommander" "1.12")
+                                            ("org.yaml" "snakeyaml" "1.6")))
+                                         (install-local-artifact
+                                          "org.beanshell" "bsh" "2.0b4"
+                                          (string-append ,java-bsh-2.0b4 "/share/java/bsh-2.0b4.jar"))
+                                         (install-local-artifact
+                                          "com.beust" "jcommander" "1.12"
+                                          (string-append ,java-jcommander-1.12 "/share/java/jcommander.jar"))
+                                         (install-local-artifact
+                                          "org.yaml" "snakeyaml" "1.6"
+                                          (string-append ,java-snakeyaml-1.6 "/share/java/snakeyaml.jar"))
+                                         (let* ((group "net.rubygrapefruit")
+                                                (version "0.14")
+                                                (directory
+                                                 (string-append repository
+                                                  "/net/rubygrapefruit/native-platform/0.14/"))
+                                                (artifact "native-platform")
+                                                (jar (string-append directory artifact
+                                                                    "-" version ".jar")))
+                                           (for-each
+                                            (lambda (platform)
+                                              (let ((name (string-append artifact "-" platform)))
+                                                (install-local-artifact
+                                                 group name version
+                                                 (string-append
+                                                  ,gradle-native-platform-linux-libraries
+                                                  "/share/java/" name ".jar"))))
+                                            '("linux-amd64-ncurses5" "linux-i386"
+                                              "linux-i386-ncurses5" "linux-i386-ncurses6"))
+                                           (delete-file
+                                            (string-append directory artifact "-" version ".pom"))
+                                           (install-local-artifact
+                                            group artifact version jar
+                                            (map (lambda (platform)
+                                                   (list group
+                                                         (string-append artifact "-" platform)
+                                                         version))
+                                                 '("linux-amd64" "linux-amd64-ncurses5"
+                                                   "linux-amd64-ncurses6" "linux-i386"
+                                                   "linux-i386-ncurses5" "linux-i386-ncurses6"))))
 				                 (install-local-artifact
 				                  "com.google.http-client" "google-http-client"
 				                  ,(package-version
@@ -3538,11 +3937,6 @@ settingsEvaluated { settings ->
 			                   "/xbean-reflect-"
 			                   ,(package-version java-geronimo-xbean-reflect-3.4)
 			                   ".jar"))
-			                 (install-local-artifact
-			                  "org.codehaus.plexus" "plexus-utils"
-			                  ,(package-version java-plexus-utils-2.0.6)
-			                  (string-append ,java-plexus-utils-2.0.6
-			                                 "/share/java/plexus-utils.jar"))
 			                 (install-local-artifact
 			                  "org.codehaus.plexus" "plexus-interpolation"
 			                  ,(package-version java-plexus-interpolation-1.14)
@@ -3692,6 +4086,9 @@ settingsEvaluated { settings ->
 	               (invoke
 	                "java"
                     "-Dorg.gradle.daemon=false"
+                    ;; Use the upstream compile.gradle toolchain setting for
+                    ;; platform APIs shared with the Java 8 runtime.
+                    (string-append "-Djava7.home=" (assoc-ref inputs "compile-jdk"))
                     "-cp" (getenv "CLASSPATH")
                     "org.gradle.launcher.Main"
 	                "--init-script" "init.gradle"
@@ -3703,7 +4100,26 @@ settingsEvaluated { settings ->
 	                (string-append "-PpromotionCommitId="
 	                               ,%gradle-4.2.1-commit)
 		                (string-append "-Pgradle_installPath="
-			                               (assoc-ref outputs "out"))))))))))
+			                               (assoc-ref outputs "out"))))))
+           (add-after 'build 'check-installed-kotlin-dsl
+             (lambda* (#:key inputs outputs #:allow-other-keys)
+               (mkdir-p "build/kotlin-dsl-smoke")
+               (with-directory-excursion "build/kotlin-dsl-smoke"
+                 (call-with-output-file "settings.gradle"
+                   (lambda (port)
+                     (display "rootProject.name = 'kotlin-dsl-smoke'\n" port)))
+                 (call-with-output-file "build.gradle.kts"
+                   (lambda (port)
+                     (display
+                      "tasks.create(\"smoke\").doLast { file(\"kotlin-dsl.ok\").writeText(\"ok\") }\n"
+                      port)))
+                 (unsetenv "JAVA_TOOL_OPTIONS")
+                 (setenv "JAVA_HOME" (assoc-ref inputs "compile-jdk"))
+                 (invoke (string-append (assoc-ref outputs "out") "/bin/gradle")
+                         "--offline" "--no-daemon" "--gradle-user-home"
+                         ".gradle-user-home" "smoke")
+                 (unless (file-exists? "kotlin-dsl.ok")
+                   (error "The installed Gradle did not execute the Kotlin DSL task")))))))))
     (synopsis "Gradle 4.2.1 build automation tool")
     (description
      "This package builds Gradle 4.2.1 from source for the Kotlin bootstrap

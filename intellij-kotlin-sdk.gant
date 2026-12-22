@@ -1,0 +1,48 @@
+import org.jetbrains.intellij.build.BuildContext
+import org.jetbrains.intellij.build.BuildOptions
+import org.jetbrains.intellij.build.BuildTasks
+import org.jetbrains.intellij.build.IdeaCommunityProperties
+import org.jetbrains.intellij.build.ProprietaryBuildTools
+import org.jetbrains.intellij.build.impl.CompilationContextImpl
+import org.jetbrains.intellij.build.impl.LayoutBuilder
+import org.jetbrains.jps.gant.JpsGantTool
+
+target(sdk: 'Build the IntelliJ SDK required by Kotlin') {
+  String home = new File('.').canonicalPath
+  def options = new BuildOptions()
+  options.isInDevelopmentMode = false
+  options.buildStepsToSkip.add(BuildOptions.SEARCHABLE_OPTIONS_INDEX_STEP)
+  options.buildStepsToSkip.add(BuildOptions.NON_BUNDLED_PLUGINS_STEP)
+
+  def product = new IdeaCommunityProperties(home)
+  // The SDK is consumed as libraries by Kotlin, without the desktop launcher.
+  product.productLayout.mainModules = []
+  product.productLayout.bundledPluginModules = [
+    'gradle', 'maven', 'jetgroovy', 'junit', 'testng', 'IntelliLang',
+    'IntelliLang-java', 'IntelliLang-xml', 'intellilang-jps-plugin',
+    'copyright', 'properties', 'java-i18n', 'coverage', 'java-decompiler-plugin'
+  ]
+  product.modulesToCompileTests = [
+    'jps-builders', 'jps-model-tests', 'jps-serialization-tests'
+  ]
+
+  binding.includeTool << JpsGantTool
+  // Guix supplies the JDK and the source-built Kotlin compiler and JPS extension.
+  CompilationContextImpl.dependenciesInstalled = true
+  def context = BuildContext.createContext(binding.ant, binding.projectBuilder,
+    binding.project, binding.global, home, home, product,
+    ProprietaryBuildTools.DUMMY, options)
+
+  def tasks = BuildTasks.create(context)
+  tasks.compileModulesFromProduct()
+  String destination = "${home}/sdk"
+  tasks.buildUnpackedDistribution(destination)
+
+  new LayoutBuilder(binding.ant, context.project, false).layout("${destination}/jps/test") {
+    jar('jps-build-test.jar') {
+      moduleTests('jps-builders')
+      moduleTests('jps-model-tests')
+      moduleTests('jps-serialization-tests')
+    }
+  }
+}
