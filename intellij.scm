@@ -687,19 +687,19 @@ JavaFX integration.")
                  "module/src" "jps-standalone-builder.jar"))
              (replace 'install (install-jars "build/jar")))))))))
 
-(define intellij-kotlin-jps-plugin-1.1.4-3
+(define (intellij-kotlin-jps-plugin-package source-origin version bootstrap-package)
   (package
     (name "intellij-kotlin-jps-plugin")
-    (version "1.1.4-3")
-    (source (package-source kotlin-1.1.4-3))
+    (version version)
+    (source source-origin)
     (build-system ant-build-system)
     (native-inputs
-     `(("kotlin-bootstrap" ,kotlin-1.1.4-3)
+     `(("kotlin-bootstrap" ,bootstrap-package)
        ,@(map (lambda (package) (list (package-name package) package))
               (list intellij-jps-builders-172 intellij-jps-builders-6-172
                     intellij-jps-model-172 intellij-sdk-util-172
                     intellij-jdom-172 intellij-asm-172 intellij-annotations-172
-                    java-jetbrains-trove4j))))
+                    java-jetbrains-trove4j java-hawtjni java-jansi-1.14))))
     (arguments
      `(#:jdk ,icedtea-8
        #:tests? #f
@@ -709,6 +709,15 @@ JavaFX integration.")
            (lambda* (#:key inputs #:allow-other-keys)
              (let* ((lib (string-append (assoc-ref inputs "kotlin-bootstrap")
                                         "/lib/"))
+                    (hawtjni-jar
+                     (string-append (assoc-ref inputs "java-hawtjni")
+                                    "/lib/m2/org/fusesource/hawtjni/hawtjni-runtime/"
+                                    ,(package-version java-hawtjni)
+                                    "/hawtjni-runtime-"
+                                    ,(package-version java-hawtjni) ".jar"))
+                    (jansi-jar
+                     (string-append (assoc-ref inputs "java-jansi")
+                                    "/lib/m2/org/fusesource/jansi/jansi/1.14/jansi-1.14.jar"))
                     (compiler-classpath
                      (string-join
                       (map (lambda (jar) (string-append lib jar))
@@ -730,6 +739,8 @@ JavaFX integration.")
                               ("intellij-annotations" . "intellij-annotations.jar")
                               ("java-jetbrains-trove4j" . "jetbrains-trove4j.jar")))
                        (list compiler-classpath
+                             hawtjni-jar
+                             jansi-jar
                              (string-append lib "kotlin-daemon-client.jar")
                              (string-append lib "kotlin-preloader.jar")))
                       ":"))
@@ -742,7 +753,8 @@ JavaFX integration.")
                                    (find-files directory "\\.(kt|java)$"))
                                  source-directories))))
                (mkdir-p "build/classes")
-               (apply invoke "java" "-cp" compiler-classpath
+               (apply invoke "java" "-cp"
+                      (string-append compiler-classpath ":" hawtjni-jar ":" jansi-jar)
                       "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
                       "-no-stdlib" "-no-reflect" "-jvm-target" "1.8"
                       "-classpath" classpath "-d" "build/classes" sources)
@@ -756,11 +768,20 @@ JavaFX integration.")
                (invoke "jar" "cf" "build/jar/kotlin-jps-plugin.jar"
                        "-C" "build/classes" "."))))
          (replace 'install (install-jars "build/jar")))))
-    (home-page (package-home-page kotlin-1.1.4-3))
+    (home-page "https://github.com/JetBrains/kotlin")
     (synopsis "Kotlin compiler integration for IntelliJ 172's JPS")
-    (description "Compiles the Kotlin 1.1.4-3 JPS extension and the compiler
+    (description "Compiles the Kotlin JPS extension and compiler
 settings and runner modules it uses.")
     (license license:asl2.0)))
+
+(define intellij-kotlin-jps-plugin-1.1.4-3
+  (intellij-kotlin-jps-plugin-package (package-source kotlin-1.1.4-3)
+                                      "1.1.4-3" kotlin-1.1.4-3))
+
+(define intellij-kotlin-jps-plugin-1.1.60
+  (intellij-kotlin-jps-plugin-package
+   (package-source kotlin-1.1.60-compiler) "1.1.60"
+   kotlin-1.1.60-compiler))
 
 (define intellij-kotlin-sdk-172
   (package
@@ -770,13 +791,13 @@ settings and runner modules it uses.")
     (build-system ant-build-system)
     (native-inputs
      `(("sdk-build-script" ,(local-file "intellij-kotlin-sdk.gant"))
-       ("kotlin-bootstrap" ,kotlin-1.1.4-3)
+       ("kotlin-bootstrap" ,kotlin-1.1.60-compiler)
        ,@(map (lambda (package) (list (package-name package) package))
               (list intellij-gant-1.9.11 intellij-ant-layout-172
                     groovy-all-2.4.12 java-commons-cli intellij-cli-parser-1.1
                     intellij-jps-standalone-builder-172 intellij-jps-builders-172
                     intellij-jps-builders-6-172 intellij-jps-model-172
-                    intellij-kotlin-jps-plugin-1.1.4-3
+                    intellij-kotlin-jps-plugin-1.1.60
                     intellij-ui-designer-jps-plugin-172 intellij-sdk-util-172
                     intellij-annotations-172 intellij-asm-172 intellij-jdom-172
                     intellij-log4j-1.2.17 intellij-jgoodies-forms-172

@@ -22,6 +22,7 @@
   #:use-module (guix build-system ant)
   #:use-module (guix build-system maven)
   #:use-module (guix build-system trivial)
+  #:use-module (guix gexp)
   #:use-module (guix git-download)
   #:use-module ((gnu packages base) #:select (tar))
   #:use-module (gnu packages compression)
@@ -217,6 +218,7 @@ tree.")
                                                        sha256sum
                                                        additional-patches
                                                        #:key (bootstrap-package inherited-package)
+                                                       (name #f)
                                                        (set-native-inputs (lambda
                                                                                         (v)
                                                                                   v))
@@ -226,6 +228,7 @@ tree.")
                                                                      v)))
   (package
     (inherit inherited-package)
+    (name (or name (package-name inherited-package)))
     (version version)
     (source
      (kotlin-source-by-release version sha256sum additional-patches))
@@ -4962,7 +4965,12 @@ installs it into a local Maven repository layout.")
                     (api-classes "build/api-classes")
                     (java-classes "build/java-classes")
                     (jars "build/jars")
-                    (kotlin-lib (string-append (assoc-ref inputs "kotlin") "/lib"))
+                    (kotlin-lib
+                     (string-append
+                      (or (assoc-ref inputs "kotlin-compiler")
+                          (assoc-ref inputs "kotlin-source")
+                          (assoc-ref inputs "kotlin"))
+                      "/lib"))
                     (gradle-lib (string-append (assoc-ref inputs "gradle") "/lib"))
                     (kotlin-classpath
                      (string-join
@@ -5094,7 +5102,12 @@ installs it into a local Maven repository layout.")
                     (jars "build/jars")
                     (daemon-client-jar
                      (string-append jars "/kotlin-daemon-client.jar"))
-                    (kotlin-lib (string-append (assoc-ref inputs "kotlin") "/lib")))
+                    (kotlin-lib
+                     (string-append
+                      (or (assoc-ref inputs "kotlin-compiler")
+                          (assoc-ref inputs "kotlin-source")
+                          (assoc-ref inputs "kotlin"))
+                      "/lib")))
                (define (group-path group)
                  (string-map (lambda (c)
                                (if (char=? c #\.) #\/ c))
@@ -5844,10 +5857,12 @@ use while bootstrapping Kotlin 1.1.x.")
              (native-inputs (modify-inputs (package-native-inputs karma)
                               (replace "gradle-node-plugin-0.11" node-0.11))))))))))
 
-(define kotlin-1.1.51-compiler
-  (release-package-by-inheriting-kotlin-package kotlin-1.1.2-5
+(define kotlin-1.1.51-source
+  (release-package-by-inheriting-kotlin-package kotlin-1.1.4-3
     "1.1.51" "10yykkkg44vrw360rsj99p7hwyjyx38vl9gj77bsypa2ch014zfi"
     '("patches/kotlin-1.1.51-remove-k2js.patch")
+    #:bootstrap-package kotlin-1.1.4-3
+    #:name "kotlin-source"
     #:set-native-inputs (lambda (inherited-inputs)
                           (modify-inputs inherited-inputs
                             (append java-jline-reader
@@ -5908,20 +5923,7 @@ use while bootstrapping Kotlin 1.1.x.")
                           (symlink (string-append
                                     (assoc-ref inputs "java-jline-terminal")
                                     "/share/java/jline-terminal.jar")
-                            "dependencies/jline3/jline-terminal.jar")
-                          (symlink (string-append
-                                    (assoc-ref inputs "java-json-org")
-                                    "/share/java/json-org.jar")
-                            "dependencies/json-org.jar")
-                          (symlink (string-append
-                                    (assoc-ref inputs "java-hawtjni")
-                                    "/lib/m2/org/fusesource/hawtjni/"
-                                    "hawtjni-runtime/"
-                                    ,(package-version java-hawtjni)
-                                    "/hawtjni-runtime-"
-                                    ,(package-version java-hawtjni)
-                                    ".jar")
-                            "dependencies/hawtjni-runtime.jar")))
+                            "dependencies/jline3/jline-terminal.jar")))
                       (add-after 'prepare-idea-libs 'prepare-idea-libs-native-platform
                         (lambda* (#:key inputs #:allow-other-keys)
                           (let ((native-platform-jars
@@ -5956,22 +5958,21 @@ use while bootstrapping Kotlin 1.1.x.")
 (define kotlin-gradle-plugin-bootstrap-1.1.51
   (kotlin-gradle-plugin-bootstrap-package
    "1.1.51" "10yykkkg44vrw360rsj99p7hwyjyx38vl9gj77bsypa2ch014zfi"
-   kotlin-1.1.51-compiler
+   kotlin-1.1.51-source
    #:sam-with-receiver? #t))
 
 (define kotlin-1.1.51
   (package
-    (inherit kotlin-1.1.51-compiler)
-    (source #f)
+    (inherit kotlin-1.1.51-source)
     (build-system trivial-build-system)
     (native-inputs
-     (list kotlin-1.1.51-compiler kotlin-gradle-plugin-bootstrap-1.1.51))
+     (list kotlin-1.1.51-source kotlin-gradle-plugin-bootstrap-1.1.51))
     (arguments
      (list #:modules '((guix build utils))
            #:builder
            #~(begin
                (use-modules (guix build utils))
-               (copy-recursively #$kotlin-1.1.51-compiler #$output)
+               (copy-recursively #$kotlin-1.1.51-source #$output)
                (symlink
                 (string-append #$kotlin-gradle-plugin-bootstrap-1.1.51 "/lib/m2")
                 (string-append #$output "/lib/m2")))))))
@@ -6331,6 +6332,92 @@ val PluginDependenciesSpec.`kotlin-dsl`: PluginDependencySpec~%~
 bootstrapped Gradle distribution.")))
 
 (load "plugin-publish.scm")
+
+;; Kotlin 1.1.60's JPS sources use compiler APIs introduced in 1.1.60.
+;; Build this compiler-only stage with the already available complete 1.1.51
+;; distribution.  The compiler-only output is retained because IntelliJ's JPS
+;; plugin must be compiled before the complete 1.1.60 distribution.
+;; before constructing IntelliJ's JPS plugin.
+(define kotlin-1.1.60-compiler
+  (release-package-by-inheriting-kotlin-package
+   kotlin-1.1.51-source
+   "1.1.60"
+   "0il3b3bh24cvj06ajarlxi67x622zlhs3aw3d0x5sjiixasj6lh1"
+   '()
+   #:bootstrap-package kotlin-1.1.51
+   #:name "kotlin-compiler"
+   #:set-native-inputs
+   (lambda (inherited-inputs)
+     (modify-inputs inherited-inputs
+       (delete "gradle" "kotlin-gradle-plugin-bootstrap")
+       (append java-javaslang-2.0.6 kotlinx-coroutines-core-0.14.1
+               kotlinx-coroutines-jdk8-0.14.1
+               (@@ (gradle) java-native-platform-0.14))))
+   #:set-phases
+   (lambda (inherited-phases)
+     `(modify-phases
+        ,(remove-phase-operation
+          'prepare-idea-libs-native-platform
+          inherited-phases)
+        (replace 'set-jdk-variables
+          (lambda* (#:key inputs #:allow-other-keys)
+            (setenv "JDK_16" ,(gexp-input icedtea-7 "jdk"))
+            (setenv "JDK_17" ,(gexp-input icedtea-7 "jdk"))
+            (setenv "JDK_18" ,(gexp-input icedtea-8 "jdk"))
+            (setenv "GRADLE_JAVA_HOME" ,(gexp-input openjdk9 "jdk"))
+            (setenv "KOTLIN_BOOTSTRAP_MAVEN_REPO"
+                    (string-append ,kotlin-1.1.51 "/lib/m2"))
+            (setenv "KOTLIN_MAVEN_WAGON_CONNECTOR_JAR"
+                    (car (find-files
+                          (assoc-ref inputs
+                                     "java-sonatype-aether-connector-wagon")
+                          "aether-connector-wagon-.*\\.jar$")))))
+        (add-after 'prepare-idea-libs 'prepare-idea-libs-native-platform
+          (lambda* (#:key inputs #:allow-other-keys)
+            (let ((native-platform-jars
+                   (find-files (assoc-ref inputs "java-native-plafform")
+                               "native-platform-0\\.14\\.jar$")))
+              (unless (= 1 (length native-platform-jars))
+                (throw 'no-or-multiple-jars-found
+                       "native-platform-0.14.jar"))
+              (symlink (car native-platform-jars)
+                       "dependencies/native-platform-uberjar.jar"))))
+        (add-before 'build 'compiler-only-build
+          (lambda _
+            ;; The upstream dist target also builds the Gradle Kotlin DSL
+            ;; runtime.  That belongs to the full Kotlin package and would
+            ;; reintroduce the Gradle bootstrap while building this compiler
+            ;; stage.
+            (substitute* "build.xml"
+              (("depends=\\\"gradle-runtime,mock-runtime-for-test\\\""
+                _)
+               "depends=\"mock-runtime-for-test\""))))
+        (add-before 'build 'remove-compiler-runtime-target
+          (lambda _
+            ;; Keep the daemon and compiler-client artifacts.  JPS and the
+            ;; Gradle plugin compile against their public client APIs.
+            (substitute* "build.xml"
+              (("depends=\"clean,init,prepare-dist,preloader,runner,serialize-builtins,compiler-fork,compiler-sources,ant-tools,runtime,other-artifacts\""
+                _)
+               "depends=\"clean,init,prepare-dist,preloader,runner,serialize-builtins,compiler-fork,compiler-sources,ant-tools,daemon-client,compiler-client-embeddable\""))))
+        (delete 'install-compiler-embeddable)
+        (add-after 'build 'install-compiler-only
+          (lambda* (#:key inputs outputs #:allow-other-keys)
+            (let ((lib (string-append (assoc-ref outputs "out") "/lib")))
+              (mkdir-p lib)
+              (copy-file "dist/kotlin-compiler-for-maven.jar"
+                         (string-append lib "/kotlin-compiler-embeddable.jar"))
+              (copy-file
+               (string-append (assoc-ref inputs "intellij-annotations")
+                              "/share/java/intellij-annotations.jar")
+               (string-append lib "/annotations-13.0.jar")))))
+        (add-after 'prepare-1.1.51-dependencies
+                   'prepare-1.1.60-compiler-dependencies
+          (lambda* (#:key inputs #:allow-other-keys)
+            (symlink (string-append (assoc-ref inputs "kotlinx-coroutines-jdk8")
+                                    "/share/java/kotlinx-coroutines-jdk8.jar")
+                     "dependencies/kotlinx-coroutines-jdk8.jar")))))))
+
 (load "intellij.scm")
 
 (define java-proguard-gradle-5.3.1
@@ -6500,7 +6587,7 @@ by the Kotlin 1.1.60 IntelliJ integration.")
                                      #:key commit (patches '()))
   (define bootstrap-version (package-version bootstrap-package))
   (define base-package
-    (release-package-by-inheriting-kotlin-package kotlin-1.1.51-compiler
+    (release-package-by-inheriting-kotlin-package kotlin-1.1.51-source
     version hash patches
     #:bootstrap-package bootstrap-package
     #:set-native-inputs (lambda (inherited-inputs)
@@ -6530,12 +6617,7 @@ by the Kotlin 1.1.60 IntelliJ integration.")
                                       (string-append "dependencies/" (cdr entry))))
                            '(("intellij-markdown" . "markdown.jar")
                              ("java-jsr305" . "jsr305.jar")
-                             ("kotlinx-coroutines-core" . "kotlinx-coroutines-core.jar")
-                             ("kotlinx-coroutines-jdk8" . "kotlinx-coroutines-jdk8.jar")))
-                          (symlink (string-append
-                                    (assoc-ref inputs "java-javaslang")
-                                    "/share/java/javaslang-2.0.6.jar")
-                            "dependencies/javaslang-2.0.6.jar")))
+                             ("kotlinx-coroutines-jdk8" . "kotlinx-coroutines-jdk8.jar")))))
                       (add-before 'build 'configure-offline-gradle
                         (lambda* (#:key inputs #:allow-other-keys)
                           (let* ((repo (string-append (getcwd) "/bootstrap-maven"))
@@ -6763,7 +6845,7 @@ by the Kotlin 1.1.60 IntelliJ integration.")
 (define-public kotlin-1.1.60
   (kotlin-gradle-build-package
    "1.1.60" "0il3b3bh24cvj06ajarlxi67x622zlhs3aw3d0x5sjiixasj6lh1"
-   kotlin-1.1.51
+   kotlin-1.1.60-compiler
    #:patches '("patches/kotlin-1.1.60-offline-build-scan.patch"
                "patches/kotlin-1.1.60-skip-android.patch"
                "patches/kotlin-1.1.60-gradle-no-android.patch")))
